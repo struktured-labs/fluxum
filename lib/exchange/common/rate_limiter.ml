@@ -231,53 +231,41 @@ let status t =
     t.current_backoff
     t.in_backoff
 
-(** Check if an error represents a rate limit condition.
-    Matches both `Too_many_requests of string (exchange API) and `Rate_limited (normalized).
-*)
-let is_rate_limit_error (type a) (e : a) : bool =
-  (* Use Obj magic to check if the variant tag matches rate limit patterns.
-     This is a bit of a hack but allows the function to work with any error type
-     without requiring specific type constraints that would propagate through the codebase. *)
-  let is_too_many_requests =
-    try
-      let _ = (Obj.magic e : [> `Too_many_requests of string]) in
-        match (Obj.magic e : [> `Too_many_requests of string]) with
-        | `Too_many_requests _ -> true
-        | _ -> false
-    with
-    | _ -> false
-  in
-    is_too_many_requests
-
 (** Wrap a deferred computation with rate limiting.
-    Automatically handles rate limit errors (indicated by returning Error (`Too_many_requests _)).
-*)
-let with_rate_limit t ~f =
+    [is_rate_limited] classifies an error from [f] as a rate-limit response
+    (which triggers backoff). Each adapter supplies it for its own error type,
+    so the check is type-safe and cannot silently miss a tag. *)
+let with_rate_limit t ~is_rate_limited ~f =
   wait t
   >>= fun () ->
   f ()
   >>| fun result ->
   (match result with
-   | Error e when is_rate_limit_error e -> on_rate_limit_error t
    | Ok _ -> reset_backoff t
-   | Error _ -> ());
+   | Error e ->
+     (match is_rate_limited e with
+      | true -> on_rate_limit_error t
+      | false -> ()));
   result
 
-(** Wrap with rate limit, retrying on rate limit errors up to max_retries times.
+(** Wrap with rate limit, retrying on rate limit errors (as classified by
+    [is_rate_limited]) up to [max_retries] times.
     The function preserves the exact error type from the wrapped function. *)
-let with_rate_limit_retry ?(max_retries = 3) t ~f =
+let with_rate_limit_retry ?(max_retries = 3) t ~is_rate_limited ~f =
   let rec loop retries =
     wait t
     >>= fun () ->
     f ()
     >>= fun result ->
     match result with
-    | Error e when is_rate_limit_error e && retries > 0 ->
-      on_rate_limit_error t;
-      loop (retries - 1)
     | Ok _ ->
       reset_backoff t;
       return result
-    | Error _ -> return result
+    | Error e ->
+      (match is_rate_limited e && retries > 0 with
+       | true ->
+         on_rate_limit_error t;
+         loop (retries - 1)
+       | false -> return result)
   in
     loop max_retries

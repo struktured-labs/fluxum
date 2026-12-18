@@ -15,6 +15,12 @@
 
 open Core
 open Async
+
+(** Rate-limit classifier for {!Exchange_common.Rate_limiter}: this venue
+    reports rate limiting as HTTP 429. *)
+let is_rate_limited = function
+  | `Http (429, (_ : string)) -> true
+  | _ -> false
 module Native_types = Types
 module Types = Fluxum.Types
 
@@ -148,7 +154,7 @@ module Adapter = struct
   (** {2 Market Data Operations} *)
 
   let ticker (t : t) ~symbol =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.ticker ~cfg:t.cfg ~currency_pair:symbol
       >>| function
       | Ok native ->
@@ -158,14 +164,14 @@ module Adapter = struct
       | Error e -> Error e)
 
   let order_book (t : t) ~symbol =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.order_book ~cfg:t.cfg ~currency_pair:symbol
       >>| function
       | Ok book -> Ok book
       | Error e -> Error e)
 
   let trades (t : t) ~symbol =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.trades ~cfg:t.cfg ~currency_pair:symbol
       >>| function
       | Ok native_trades ->
@@ -181,7 +187,7 @@ module Adapter = struct
       | Error e -> Error e)
 
   let balances (t : t) =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.balances ~cfg:t.cfg
       >>| function
       | Ok native_balances ->
@@ -197,7 +203,7 @@ module Adapter = struct
       | Error e -> Error e)
 
   let place_order (t : t) ~symbol ~side ~amount ~price =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.place_limit_order ~cfg:t.cfg ~currency_pair:symbol ~side ~amount ~price
       >>| function
       | Ok native ->

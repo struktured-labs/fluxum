@@ -53,6 +53,12 @@
 
 open Core
 open Async
+
+(** Rate-limit classifier for {!Exchange_common.Rate_limiter}: this venue
+    reports rate limiting as `Too_many_requests. *)
+let is_rate_limited = function
+  | `Too_many_requests (_ : string) -> true
+  | _ -> false
 module Types = Fluxum.Types
 module Exchange_intf = Fluxum.Exchange_intf
 
@@ -141,14 +147,14 @@ module Adapter = struct
   end
 
   let place_order t (req : Native.Order.request) =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V5.Create_order.request t.cfg req
       >>| function
       | `Ok resp -> Ok resp
       | #Rest.Error.t as e -> Error e)
 
   let cancel_order t ~symbol (order_id : Native.Order.id) =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V5.Cancel_order.request
         t.cfg
         {category= t.category; symbol; orderId= Some order_id; orderLinkId= None}
@@ -157,7 +163,7 @@ module Adapter = struct
       | #Rest.Error.t as e -> Error e)
 
   let balances t =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V5.Wallet_balance.request
         t.cfg
         {accountType= "UNIFIED" (* Unified trading account *); coin= None}
@@ -169,7 +175,7 @@ module Adapter = struct
       | #Rest.Error.t as e -> Error e)
 
   let get_order_status t ~symbol (order_id : Native.Order.id) =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V5.Order_realtime.request
         t.cfg
         { category= t.category
@@ -184,7 +190,7 @@ module Adapter = struct
       | #Rest.Error.t as e -> Error e)
 
   let get_open_orders t ?symbol () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V5.Order_realtime.request
         t.cfg
         {category= t.category; symbol; orderId= None; orderLinkId= None}
@@ -193,7 +199,7 @@ module Adapter = struct
       | #Rest.Error.t as e -> Error e)
 
   let get_order_history t ?symbol ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       (* V5 API uses same endpoint for open and historical orders *)
       V5.Order_realtime.request
         t.cfg
@@ -209,7 +215,7 @@ module Adapter = struct
       | #Rest.Error.t as e -> Error e)
 
   let get_my_trades t ~symbol ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V5.Execution_list.request
         t.cfg
         {category= t.category; symbol= Some symbol; orderId= None; limit}
@@ -218,14 +224,14 @@ module Adapter = struct
       | #Rest.Error.t as e -> Error e)
 
   let get_symbols t () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V5.Instruments_info.request t.cfg {category= t.category; symbol= None}
       >>| function
       | `Ok info -> Ok info.list
       | #Rest.Error.t as e -> Error e)
 
   let get_ticker t ~symbol () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V5.Market_tickers.request t.cfg {category= t.category; symbol= Some symbol}
       >>| function
       | `Ok resp ->
@@ -235,14 +241,14 @@ module Adapter = struct
       | #Rest.Error.t as e -> Error e)
 
   let get_order_book t ~symbol ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V5.Orderbook.request t.cfg {category= t.category; symbol; limit}
       >>| function
       | `Ok book -> Ok book
       | #Rest.Error.t as e -> Error e)
 
   let get_recent_trades t ~symbol ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V5.Recent_trade.request t.cfg {category= t.category; symbol; limit}
       >>| function
       | `Ok resp -> Ok resp.list
@@ -271,7 +277,7 @@ module Adapter = struct
   (** {2 Account Operations - Deposits/Withdrawals} *)
 
   let get_deposit_address t ~currency ?network () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let%bind result =
         V5.Deposit_address.request t.cfg {coin= currency; chainType= network}
       in
@@ -293,7 +299,7 @@ module Adapter = struct
         | #Rest.Error.t as e -> return (Error e))
 
   let withdraw t ~currency ~amount ~address ?tag ?network () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let chain =
         match network with
         | Some n -> n
@@ -322,7 +328,7 @@ module Adapter = struct
         | #Rest.Error.t as e -> return (Error e))
 
   let get_deposits t ?currency ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let req : V5.Deposit_record.request =
         {coin= currency; startTime= None; endTime= None; limit; cursor= None}
       in
@@ -332,7 +338,7 @@ module Adapter = struct
         | #Rest.Error.t as e -> return (Error e))
 
   let get_withdrawals t ?currency ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let req : V5.Withdrawal_record.request =
         { withdrawID= None
         ; coin= currency

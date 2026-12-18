@@ -34,6 +34,11 @@
 
 open Core
 open Async
+
+(** Rate-limit classifier for {!Exchange_common.Rate_limiter}. Gemini's REST
+    error types have no rate-limit case (HTTP 429 is not mapped to its own
+    variant), so no error is classified as a rate limit. *)
+let is_rate_limited _ = false
 module Types = Fluxum.Types
 module Exchange_intf = Fluxum.Exchange_intf
 module V1 = V1
@@ -121,7 +126,7 @@ module Adapter = struct
 
   let place_order (t : t) (req : Native.Order.request) =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Order.New.post (module Cfg) t.nonce req
         >>| function
         | `Ok r -> Ok r
@@ -129,7 +134,7 @@ module Adapter = struct
 
   let cancel_order (t : t) (id : Native.Order.id) =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Order.Cancel.By_order_id.post (module Cfg) t.nonce {order_id= id}
         >>| function
         | `Ok _ -> Ok ()
@@ -137,7 +142,7 @@ module Adapter = struct
 
   let balances (t : t) =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Balances.post (module Cfg) t.nonce ()
         >>| function
         | `Ok r -> Ok r
@@ -145,7 +150,7 @@ module Adapter = struct
 
   let get_order_status (t : t) (id : Native.Order.id) =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Order.Status.post (module Cfg) t.nonce {order_id= id}
         >>| function
         | `Ok r -> Ok r
@@ -153,7 +158,7 @@ module Adapter = struct
 
   let get_open_orders (t : t) ?symbol:_ () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Orders.post (module Cfg) t.nonce ()
         >>| function
         | `Ok orders -> Ok orders
@@ -166,7 +171,7 @@ module Adapter = struct
 
   let get_my_trades (t : t) ~symbol ?limit () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Mytrades.post
           (module Cfg)
           t.nonce
@@ -179,7 +184,7 @@ module Adapter = struct
     let (module Cfg) = t.cfg in
       (* Fetch details for all known symbols - rate limiting applied per request *)
       Deferred.List.filter_map V1.Symbol.all ~how:`Sequential ~f:(fun sym ->
-        Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+        Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
           V1.Symbol_details.get (module Cfg) t.nonce ~uri_args:sym ()
           >>| function
           | `Ok r -> Ok (Some r)
@@ -190,7 +195,7 @@ module Adapter = struct
       >>| fun results -> Ok results
 
   let get_ticker (t : t) ~symbol () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       (* Use Gemini public ticker endpoint *)
       let symbol_lower = String.lowercase symbol in
       let uri =
@@ -207,7 +212,7 @@ module Adapter = struct
            | json -> Ok json))
 
   let get_order_book (t : t) ~symbol ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       (* Use Gemini public order book endpoint *)
       let symbol_lower = String.lowercase symbol in
       let limit_str =
@@ -230,7 +235,7 @@ module Adapter = struct
            | json -> Ok json))
 
   let get_recent_trades (t : t) ~symbol ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       (* Use Gemini public trades endpoint *)
       let symbol_lower = String.lowercase symbol in
       let limit_str =
@@ -262,7 +267,7 @@ module Adapter = struct
 
   let cancel_all_orders (t : t) ?symbol:_ () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Order.Cancel.All.post (module Cfg) t.nonce ()
         >>| function
         | `Ok {details} -> Ok (List.length details.cancelled_orders)
@@ -272,7 +277,7 @@ module Adapter = struct
 
   let get_deposit_address (t : t) ~currency ?network:_ () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Deposit_address.post (module Cfg) t.nonce {currency; label= None}
         >>| function
         | `Ok r -> Ok r
@@ -280,7 +285,7 @@ module Adapter = struct
 
   let withdraw (t : t) ~currency ~amount ~address ?tag ?network:_ () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Withdraw.post
           (module Cfg)
           t.nonce
@@ -294,7 +299,7 @@ module Adapter = struct
 
   let get_deposits (t : t) ?currency ?limit () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Transfers.post
           (module Cfg)
           t.nonce
@@ -313,7 +318,7 @@ module Adapter = struct
 
   let get_withdrawals (t : t) ?currency ?limit () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Transfers.post
           (module Cfg)
           t.nonce
@@ -976,7 +981,7 @@ module Adapter = struct
   (** {2 Prediction Market Operations} *)
 
   let prediction_list_events (t : t) ?status ?category ?search ?limit ?offset () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Prediction_markets.List_events.get t.cfg ?status ?category ?search ?limit ?offset ()
       >>| function
       | `Ok events ->
@@ -995,7 +1000,7 @@ module Adapter = struct
       | #Rest.Error.get as e -> Error e)
 
   let prediction_get_event (t : t) ~event_ticker () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Prediction_markets.Get_event.get t.cfg ~event_ticker ()
       >>| function
       | `Ok event ->
@@ -1010,7 +1015,7 @@ module Adapter = struct
       return (Error (`Normalize_error
         (sprintf "prediction price %s out of range [0.00, 1.00]" request.price)))
     | _ ->
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Prediction_markets.Place_order.post t.cfg t.nonce request
       >>| function
       | `Ok r ->
@@ -1020,14 +1025,14 @@ module Adapter = struct
       | #Rest.Error.post as e -> Error e)
 
   let prediction_cancel_order (t : t) ~order_id =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Prediction_markets.Cancel_order.post t.cfg t.nonce {order_id}
       >>| function
       | `Ok r -> Ok r
       | #Rest.Error.post as e -> Error e)
 
   let prediction_active_orders (t : t) ?limit ?offset ?symbol () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Prediction_markets.Active_orders.get ?limit ?offset ?symbol t.cfg t.nonce ()
       >>| function
       | `Ok orders ->
@@ -1046,7 +1051,7 @@ module Adapter = struct
       | #Rest.Error.post as e -> Error e)
 
   let prediction_order_history (t : t) ?limit ?offset ?symbol () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Prediction_markets.Order_history.get ?limit ?offset ?symbol t.cfg t.nonce ()
       >>| function
       | `Ok orders ->
@@ -1065,7 +1070,7 @@ module Adapter = struct
       | #Rest.Error.post as e -> Error e)
 
   let prediction_positions (t : t) () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Prediction_markets.Positions.post t.cfg t.nonce ()
       >>| function
       | `Ok positions ->

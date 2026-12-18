@@ -41,6 +41,12 @@
 
 open Core
 open Async
+
+(** Rate-limit classifier for {!Exchange_common.Rate_limiter}: this venue
+    reports rate limiting as `Too_many_requests. *)
+let is_rate_limited = function
+  | `Too_many_requests (_ : string) -> true
+  | _ -> false
 module Types = Fluxum.Types
 module Exchange_intf = Fluxum.Exchange_intf
 
@@ -128,7 +134,7 @@ module Adapter = struct
   (** Trading operations *)
 
   let place_order t (req : Native.Order.request) =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let%bind result = V5.Place_order.request t.cfg req in
         match result with
         | `Ok resp ->
@@ -138,7 +144,7 @@ module Adapter = struct
         | #Rest.Error.t as e -> return (Error e))
 
   let cancel_order t ~symbol ~order_id =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let req : V5.Cancel_order.request =
         {instId= symbol; ordId= Some order_id; clOrdId= None}
       in
@@ -151,7 +157,7 @@ module Adapter = struct
         | #Rest.Error.t as e -> return (Error e))
 
   let get_order_status t ~symbol ~order_id =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let req : V5.Order_details.request =
         {instId= symbol; ordId= Some order_id; clOrdId= None}
       in
@@ -164,7 +170,7 @@ module Adapter = struct
         | #Rest.Error.t as e -> return (Error e))
 
   let get_order_history t ~symbol =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let req : V5.Orders_history.request =
         {instType= t.inst_type; instId= Some symbol; limit= Some 100}
       in
@@ -176,7 +182,7 @@ module Adapter = struct
   (** Market data operations *)
 
   let get_ticker t ~symbol =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       ignore symbol;
       let req : V5.Market_tickers.request =
         {instType= t.inst_type; uly= None; instFamily= None}
@@ -192,7 +198,7 @@ module Adapter = struct
         | #Rest.Error.t as e -> return (Error e))
 
   let get_order_book t ~symbol =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let req : V5.Orderbook.request = {instId= symbol; sz= Some 100} in
       let%bind result = V5.Orderbook.request t.cfg req in
         match result with
@@ -203,7 +209,7 @@ module Adapter = struct
         | #Rest.Error.t as e -> return (Error e))
 
   let get_recent_trades t ~symbol =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let req : V5.Recent_trades.request = {instId= symbol; limit= Some 100} in
       let%bind result = V5.Recent_trades.request t.cfg req in
         match result with
@@ -215,7 +221,7 @@ module Adapter = struct
     Deferred.return (Error (`Bad_request "OKX candles not yet implemented"))
 
   let get_symbols t =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let req : V5.Instruments.request = {instType= t.inst_type; instId= None} in
       let%bind result = V5.Instruments.request t.cfg req in
         match result with
@@ -225,7 +231,7 @@ module Adapter = struct
   (** Account operations *)
 
   let get_balances t =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let req : V5.Account_balance.request = {ccy= None} in
       let%bind result = V5.Account_balance.request t.cfg req in
         match result with
@@ -237,7 +243,7 @@ module Adapter = struct
   (** {2 Account Operations - Deposits/Withdrawals} *)
 
   let get_deposit_address t ~currency ?network () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let%bind result = V5.Deposit_address.request t.cfg {ccy= currency} in
         match result with
         | `Ok resp ->
@@ -263,7 +269,7 @@ module Adapter = struct
         | #Rest.Error.t as e -> return (Error e))
 
   let withdraw t ~currency ~amount ~address ?tag ?network () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let chain = network in
       let fee = "0" in
       (* OKX calculates the fee automatically when 0 is passed *)
@@ -286,7 +292,7 @@ module Adapter = struct
         | #Rest.Error.t as e -> return (Error e))
 
   let get_deposits t ?currency ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let req : V5.Deposit_history.request =
         { ccy= currency
         ; depId= None
@@ -302,7 +308,7 @@ module Adapter = struct
         | #Rest.Error.t as e -> return (Error e))
 
   let get_withdrawals t ?currency ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let req : V5.Withdrawal_history.request =
         { ccy= currency
         ; wdId= None

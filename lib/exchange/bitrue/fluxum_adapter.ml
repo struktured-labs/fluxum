@@ -46,6 +46,12 @@
 
 open Core
 open Async
+
+(** Rate-limit classifier for {!Exchange_common.Rate_limiter}: this venue
+    reports rate limiting as HTTP 429. *)
+let is_rate_limited = function
+  | `Http (429, (_ : string)) -> true
+  | _ -> false
 module Types = Fluxum.Types
 module Exchange_intf = Fluxum.Exchange_intf
 
@@ -123,28 +129,28 @@ module Adapter = struct
   end
 
   let place_order t (req : Native.Order.request) =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.new_order t.cfg req
       >>| function
       | Ok response -> Ok response
       | Error e -> Error e)
 
   let cancel_order t ~symbol ~order_id =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.cancel_order t.cfg ~symbol ~order_id
       >>| function
       | Ok _response -> Ok () (* Cancel response has orderId, we just return success *)
       | Error e -> Error e)
 
   let balances t =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.account t.cfg
       >>| function
       | Ok resp -> Ok resp.balances
       | Error e -> Error e)
 
   let get_order_status t ~symbol ~order_id =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.query_order t.cfg ~symbol ~order_id
       >>| function
       | Ok status -> Ok status
@@ -153,7 +159,7 @@ module Adapter = struct
   let get_open_orders t ?symbol () =
     match symbol with
     | Some symbol ->
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         Rest.open_orders t.cfg ~symbol
         >>| function
         | Ok orders -> Ok orders
@@ -171,21 +177,21 @@ module Adapter = struct
     Deferred.return (Error (`Api_error "Bitrue: my trades not supported by API"))
 
   let get_symbols t () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.exchange_info t.cfg
       >>| function
       | Ok info -> Ok info.symbols
       | Error e -> Error e)
 
   let get_ticker t ~symbol () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.ticker_24hr t.cfg ~symbol
       >>| function
       | Ok ticker -> Ok ticker
       | Error e -> Error e)
 
   let get_order_book t ~symbol ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let limit = Option.value limit ~default:100 in
         Rest.depth t.cfg ~symbol ~limit ()
         >>| function
@@ -193,7 +199,7 @@ module Adapter = struct
         | Error e -> Error e)
 
   let get_recent_trades t ~symbol ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let limit = Option.value limit ~default:500 in
         Rest.trades t.cfg ~symbol ~limit ()
         >>| function

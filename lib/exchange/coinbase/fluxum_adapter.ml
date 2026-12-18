@@ -16,6 +16,12 @@
 
 open Core
 open Async
+
+(** Rate-limit classifier for {!Exchange_common.Rate_limiter}: this venue
+    reports rate limiting as HTTP 429. *)
+let is_rate_limited = function
+  | `Http (429, (_ : string)) -> true
+  | _ -> false
 module Types = Fluxum.Types
 module Exchange_intf = Fluxum.Exchange_intf
 
@@ -100,14 +106,14 @@ module Adapter = struct
   end
 
   let place_order t (req : Native.Order.request) =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.create_order t.cfg req
       >>| function
       | Ok resp -> Ok resp
       | Error e -> Error e)
 
   let cancel_order t order_id =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.cancel_orders t.cfg ~order_ids:[order_id]
       >>| function
       | Ok resp ->
@@ -122,28 +128,28 @@ module Adapter = struct
       | Error e -> Error e)
 
   let balances t =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.accounts t.cfg
       >>| function
       | Ok resp -> Ok resp.accounts
       | Error e -> Error e)
 
   let get_order_status t order_id =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.get_order t.cfg ~order_id
       >>| function
       | Ok status -> Ok status
       | Error e -> Error e)
 
   let get_open_orders t ?symbol () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.list_orders t.cfg ?product_id:symbol ~status:"OPEN" ~limit:100 ()
       >>| function
       | Ok resp -> Ok resp.orders
       | Error e -> Error e)
 
   let get_order_history t ?symbol ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.list_orders t.cfg ?product_id:symbol ?limit ()
       >>| function
       | Ok resp -> Ok resp.orders
@@ -154,21 +160,21 @@ module Adapter = struct
     Deferred.return (Error (`Api_error "Fills endpoint not yet implemented"))
 
   let get_symbols t () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.products t.cfg
       >>| function
       | Ok resp -> Ok resp.products
       | Error e -> Error e)
 
   let get_ticker t ~symbol () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.best_bid_ask t.cfg ~product_id:symbol
       >>| function
       | Ok ticker -> Ok ticker
       | Error e -> Error e)
 
   let get_order_book t ~symbol ?limit:_ () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.product_book t.cfg ~product_id:symbol
       >>| function
       | Ok book -> Ok book
@@ -199,19 +205,19 @@ module Adapter = struct
   (* ============================================================ *)
 
   let get_deposit_address t ~currency ?network () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.get_deposit_address t.cfg ~currency ?network ())
 
   let withdraw t ~currency ~amount ~address ?tag ?network () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.withdraw t.cfg ~currency ~amount ~address ?tag ?network ())
 
   let get_deposits t ?currency ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.get_deposits t.cfg ?currency ?limit ())
 
   let get_withdrawals t ?currency ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.get_withdrawals t.cfg ?currency ?limit ())
 
   module Streams = struct

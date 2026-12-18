@@ -44,6 +44,12 @@
 
 open Core
 open Async
+
+(** Rate-limit classifier for {!Exchange_common.Rate_limiter}: this venue
+    reports rate limiting as `Too_many_requests. *)
+let is_rate_limited = function
+  | `Too_many_requests (_ : string) -> true
+  | _ -> false
 module Types = Fluxum.Types
 module Exchange_intf = Fluxum.Exchange_intf
 module V1 = V1
@@ -150,7 +156,7 @@ module Adapter = struct
 
   let place_order (t : t) (req : Native.Order.request) =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Add_order.post (module Cfg) req
         >>| function
         | `Ok r -> Ok r
@@ -158,7 +164,7 @@ module Adapter = struct
 
   let cancel_order (t : t) (txid : Native.Order.id) =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Cancel_order.post (module Cfg) {txid}
         >>| function
         | `Ok _ -> Ok ()
@@ -166,7 +172,7 @@ module Adapter = struct
 
   let balances (t : t) =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Balances.post (module Cfg) ()
         >>| function
         | `Ok bal_list -> Ok bal_list
@@ -174,7 +180,7 @@ module Adapter = struct
 
   let get_order_status (t : t) (txid : Native.Order.id) =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Query_orders.post (module Cfg) {txids= [txid]; trades= false}
         >>| function
         | `Ok orders ->
@@ -185,7 +191,7 @@ module Adapter = struct
 
   let get_open_orders (t : t) ?symbol:_ () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Open_orders.post (module Cfg) {trades= false}
         >>| function
         | `Ok {open_; _} -> Ok (List.map open_ ~f:snd)
@@ -193,7 +199,7 @@ module Adapter = struct
 
   let get_order_history (t : t) ?symbol:_ ?limit:_ () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Closed_orders.post
           (module Cfg)
           { trades= false
@@ -208,7 +214,7 @@ module Adapter = struct
 
   let get_my_trades (t : t) ~symbol:_ ?limit:_ () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Trades_history.post
           (module Cfg)
           {type_= None; trades= false; start= None; end_= None; ofs= None}
@@ -218,7 +224,7 @@ module Adapter = struct
 
   let get_symbols (t : t) () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Asset_pairs.post (module Cfg) {pair= None; info= None}
         >>| function
         | `Ok pairs -> Ok pairs
@@ -226,7 +232,7 @@ module Adapter = struct
 
   let get_ticker (t : t) ~symbol () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Ticker.get (module Cfg) {pair= symbol}
         >>| function
         | `Ok tickers ->
@@ -237,7 +243,7 @@ module Adapter = struct
 
   let get_order_book (t : t) ~symbol ?limit () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Depth.get (module Cfg) {pair= symbol; count= limit}
         >>| function
         | `Ok depth -> Ok depth
@@ -245,7 +251,7 @@ module Adapter = struct
 
   let get_recent_trades (t : t) ~symbol ?limit () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Recent_trades.get (module Cfg) {pair= symbol; since= None; count= limit}
         >>| function
         | `Ok (trades, _last) ->
@@ -256,7 +262,7 @@ module Adapter = struct
 
   let cancel_all_orders (t : t) ?symbol:_ () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Cancel_all.post (module Cfg) ()
         >>| function
         | `Ok {count} -> Ok count
@@ -271,7 +277,7 @@ module Adapter = struct
         ?limit:_
         ()
     =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       (* Kraken OHLC endpoint: GET /0/public/OHLC *)
       let interval =
         match timeframe with
@@ -372,7 +378,7 @@ module Adapter = struct
 
   let get_deposit_address (t : t) ~currency ?network () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         (* First get deposit methods to find the available networks *)
         V1.Deposit_methods.post (module Cfg) {asset= currency}
         >>= function
@@ -409,7 +415,7 @@ module Adapter = struct
 
   let withdraw (t : t) ~currency ~amount ~address ?tag:_ ?network:_ () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         (* Kraken requires a pre-configured withdrawal key name, not a raw address.
            The 'address' parameter here is actually the key name in Kraken's system.
            For raw address withdrawals, users must first add the address in their account. *)
@@ -425,7 +431,7 @@ module Adapter = struct
 
   let get_deposits (t : t) ?currency ?limit:_ () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Deposit_status.post (module Cfg) {asset= currency; method_= None}
         >>| function
         | `Ok deposits -> Ok deposits
@@ -433,7 +439,7 @@ module Adapter = struct
 
   let get_withdrawals (t : t) ?currency ?limit:_ () =
     let (module Cfg) = t.cfg in
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Withdraw_status.post (module Cfg) {asset= currency; method_= None}
         >>| function
         | `Ok withdrawals ->
