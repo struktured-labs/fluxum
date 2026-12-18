@@ -68,25 +68,25 @@ jobs:
         # Run unit tests for each exchange adapter
         # These test account operations, normalization, and core functionality
         echo "Running Gemini tests..."
-        dune build @lib/exchange/gemini/test/runtest || true
+        dune build @lib/exchange/gemini/test/runtest
         echo "Running Kraken tests..."
-        dune build @lib/exchange/kraken/test/runtest || true
+        dune build @lib/exchange/kraken/test/runtest
         echo "Running Binance tests..."
-        dune build @lib/exchange/binance/test/runtest || true
+        dune build @lib/exchange/binance/test/runtest
         echo "Running Coinbase tests..."
-        dune build @lib/exchange/coinbase/test/runtest || true
+        dune build @lib/exchange/coinbase/test/runtest
         echo "Running Hyperliquid tests..."
-        dune build @lib/exchange/hyperliquid/test/runtest || true
+        dune build @lib/exchange/hyperliquid/test/runtest
         echo "Running MEXC tests..."
-        dune build @lib/exchange/mexc/test/runtest || true
+        dune build @lib/exchange/mexc/test/runtest
         echo "Running Bybit tests..."
-        dune build @lib/exchange/bybit/test/runtest || true
+        dune build @lib/exchange/bybit/test/runtest
         echo "Running OKX tests..."
-        dune build @lib/exchange/okx/test/runtest || true
+        dune build @lib/exchange/okx/test/runtest
         echo "Running dYdX tests..."
-        dune build @lib/exchange/dydx/test/runtest || true
+        dune build @lib/exchange/dydx/test/runtest
         echo "Running common tests..."
-        dune build @lib/exchange/common/test/runtest || true
+        dune build @lib/exchange/common/test/runtest
       timeout-minutes: 10
 
     - name: Run WebSocket integration tests (public endpoints only)
@@ -160,7 +160,7 @@ jobs:
       run: |
         eval $(opam env)
         echo "Testing core types (Transfer_status, Deposit, Withdrawal)..."
-        dune build @lib/test/runtest || true
+        dune build @lib/test/runtest
       timeout-minutes: 5
 
     - name: Test Account Operations - Gemini
@@ -196,17 +196,17 @@ jobs:
         eval $(opam env)
         echo "Testing DEX exchange adapters..."
         # Uniswap V3
-        dune build @lib/exchange/uniswapv3/test/runtest || true
+        dune build @lib/exchange/uniswapv3/test/runtest
         # Sushiswap
-        dune build @lib/exchange/sushiswap/test/runtest || true
+        dune build @lib/exchange/sushiswap/test/runtest
         # Curve
-        dune build @lib/exchange/curve/test/runtest || true
+        dune build @lib/exchange/curve/test/runtest
         # Jupiter (Solana)
-        dune build @lib/exchange/jupiter/test/runtest || true
+        dune build @lib/exchange/jupiter/test/runtest
         # Raydium (Solana)
-        dune build @lib/exchange/raydium/test/runtest || true
+        dune build @lib/exchange/raydium/test/runtest
         # Orca (Solana)
-        dune build @lib/exchange/orca/test/runtest || true
+        dune build @lib/exchange/orca/test/runtest
       timeout-minutes: 10
 
   # Nightly integration tests with comprehensive exchange coverage
