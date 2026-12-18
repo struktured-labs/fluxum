@@ -48,13 +48,15 @@ module Venue : sig
     | Kalshi (** Kalshi - CFTC-regulated prediction market exchange *)
     | Gateio (** Gate.io - Global CEX *)
     | Kucoin (** KuCoin - Global CEX *)
+    | Lcx_liberty (** LCX Liberty - EVM DEX aggregator *)
   [@@deriving sexp, compare, equal]
 
   (** Human-readable exchange name *)
   val to_string : t -> string
 
   (** @return
-        true for decentralized exchanges (dYdX, Jupiter, 1inch, GMX, Aave, Compound, Uniswap V3)
+        true for decentralized exchanges (dYdX, Jupiter, 1inch, GMX, Aave, Compound, Uniswap V3,
+        LCX Liberty)
   *)
   val is_defi : t -> bool
 end

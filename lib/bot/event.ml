@@ -83,6 +83,7 @@ module Venue = struct
     | Kalshi -> Other "Kalshi"
     | Gateio -> Other "Gateio"
     | Kucoin -> Other "Kucoin"
+    | Lcx_liberty -> Other "Lcx_liberty"
 
   let to_fluxum_venue : t -> Fluxum.Types.Venue.t option = function
     | Gemini -> Some Gemini

@@ -22,6 +22,7 @@ module Venue = struct
     | Kalshi (** Kalshi - CFTC-regulated prediction market exchange *)
     | Gateio (** Gate.io - Global CEX *)
     | Kucoin (** KuCoin - Global CEX *)
+    | Lcx_liberty (** LCX Liberty - EVM DEX aggregator *)
   [@@deriving sexp, compare, equal]
 
   let to_string = function
@@ -45,9 +46,10 @@ module Venue = struct
     | Kalshi -> "Kalshi"
     | Gateio -> "Gate.io"
     | Kucoin -> "KuCoin"
+    | Lcx_liberty -> "LCX Liberty"
 
   let is_defi = function
-    | Dydx | Jupiter | OneInch | Gmx | Aave | Compound | Uniswap_v3 -> true
+    | Dydx | Jupiter | OneInch | Gmx | Aave | Compound | Uniswap_v3 | Lcx_liberty -> true
     | Gemini
     | Kraken
     | Mexc
