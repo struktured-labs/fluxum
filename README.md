@@ -1,12 +1,14 @@
 # Fluxum
 
-A high-performance, multi-venue cryptocurrency trading library built with OCaml, Jane Street Core, and Async. Fluxum provides unified interfaces for market data streaming, order book management, and trading across 14 centralized exchanges, 20+ DeFi protocols, and Gemini prediction markets.
+A high-performance, multi-venue cryptocurrency trading library built with OCaml, Jane Street Core, and Async. Fluxum provides unified interfaces for market data streaming, order book management, and trading across centralized exchanges, DEX aggregators, DeFi pools, and prediction markets (Gemini Predictions and Kalshi).
 
 ## Features
 
-- **14 CEX Integrations**: Binance, Kraken, Gemini, OKX, Bybit, MEXC, Coinbase, Hyperliquid, dYdX, Bitstamp, Bitrue, Jupiter, 1inch, and more
+- **CEX Integrations**: Binance, Kraken, Gemini, OKX, Bybit, MEXC, Coinbase, Hyperliquid, dYdX, Bitstamp, Bitrue, plus Gate.io, KuCoin, HTX, Poloniex and Bitfinex as synthetic pools
+- **DEX Aggregators**: Jupiter (Solana) and 1inch
 - **20+ DeFi Protocols**: Uniswap V3, Aerodrome, Camelot, Curve, Balancer, SushiSwap, PancakeSwap, Velodrome, Raydium, Orca, and others
-- **Prediction Markets**: Gemini Predictions API with full trading, order book streaming, and normalized types
+- **Prediction Markets**: Gemini Predictions and Kalshi, with trading, order books, and normalized types
+- **Analytics**: backtesting, a bot framework with event sourcing, market microstructure, and prediction-market analysis libraries
 - **Unified Order Book**: Common `Order_book_base` functor across all exchanges
 - **Consolidated Order Book**: Aggregate books from multiple exchanges in real-time with arbitrage detection
 - **WebSocket Streaming**: Real-time market data with auto-reconnect and session management
@@ -31,8 +33,13 @@ A high-performance, multi-venue cryptocurrency trading library built with OCaml,
 | **dYdX v4** | Y | Y | Y | Y | Y |
 | **Bitstamp** | Y | Y | Y | Y | Y |
 | **Bitrue** | Y | Y | Y | - | Y |
-| **Jupiter** | - | Y | Y | - | Y |
-| **1inch** | - | Y | Y | - | Y |
+
+## Supported DEX Aggregators
+
+| Aggregator | Chain | WebSocket | REST | Order Book | Trading | Session |
+|------------|-------|-----------|------|------------|---------|---------|
+| **Jupiter** | Solana | - | Y | Y | - | Y |
+| **1inch** | EVM | - | Y | Y | - | Y |
 
 ## Supported DeFi Protocols
 
@@ -57,7 +64,7 @@ Pool-based liquidity integrations via the `Pool_intf.S` interface:
 | **GMX** | Arbitrum | Pool adapter |
 | **Thena** | BSC | Pool adapter |
 
-Plus: Gate.io, KuCoin, HTX, Poloniex, Bitfinex (pool adapters)
+Gate.io, KuCoin, HTX, Poloniex and Bitfinex are centralized exchanges whose top of book is modeled as a synthetic pool through the same `Pool_intf.S` interface, so they can be compared with on-chain pools.
 
 ## Gemini Prediction Markets
 
@@ -87,6 +94,10 @@ dune exec fluxum -- gemini prediction-markets positions
 dune exec fluxum -- gemini prediction-markets positions-volume
 ```
 
+## Kalshi Prediction Markets
+
+Kalshi markets, events, order books, trades, orders, positions and balance are under `dune exec fluxum -- kalshi prediction-markets --help`. Authenticated commands use the demo environment by default, and real-money production is refused unless `KALSHI_ALLOW_PRODUCTION=1` is also set (see [Configuration](#configuration)). Public market data reads from production by default.
+
 ## Installation
 
 ### Prerequisites
@@ -94,13 +105,21 @@ dune exec fluxum -- gemini prediction-markets positions-volume
 - OCaml 5.2.0+
 - opam
 - System: `libcurl4-openssl-dev`, `libssl-dev`, `pkg-config`
+- [libsecp256k1](https://github.com/bitcoin-core/secp256k1) built with the `schnorrsig`, `extrakeys`, `ecdh` and `recovery` modules (needed by the `secp256k1` opam package for Ethereum and Solana signing)
 
 ```bash
 # Ubuntu/Debian
-sudo apt-get install -y libcurl4-openssl-dev libssl-dev pkg-config
+sudo apt-get install -y libcurl4-openssl-dev libssl-dev pkg-config autoconf automake libtool
 
 # macOS
-brew install openssl pkg-config curl
+brew install openssl pkg-config curl autoconf automake libtool
+
+# libsecp256k1 (same version and modules as CI)
+git clone --depth 1 --branch v0.5.1 https://github.com/bitcoin-core/secp256k1.git
+cd secp256k1
+./autogen.sh
+./configure --enable-module-schnorrsig --enable-module-extrakeys --enable-module-ecdh --enable-module-recovery
+make && sudo make install
 ```
 
 ### Build
@@ -231,6 +250,19 @@ Low-level Ethereum primitives for DeFi integrations:
 - **Tx**: Transaction building and signing
 - **RPC**: JSON-RPC client for Ethereum nodes
 
+### Other Libraries
+
+| Directory | Purpose |
+|-----------|---------|
+| `lib/solana/` | Solana keypairs, Base58, transactions, RPC client, Jupiter swap execution |
+| `lib/unified_ledger/` | Exchange-agnostic, multi-venue P&L ledger |
+| `lib/backtest/` | Backtesting harness over historical candles |
+| `lib/bot/` | Bot framework: event sourcing, TUI dashboard, parquet/CSV export |
+| `lib/analysis/` | Bars, returns and statistics |
+| `lib/microstructure/` | Spread, liquidity and order-flow metrics with prediction-market-aware gates |
+| `lib/prediction_analysis/` | Venue-agnostic prediction-market probability, calibration and arbitrage analysis |
+| `lib/liquidity_rewards/` | Pure scoring functions for maker liquidity-reward programs ([README](lib/liquidity_rewards/README.md)) |
+
 ## Examples
 
 The `examples/` directory contains working examples:
@@ -269,7 +301,7 @@ dune build @lib/exchange/common/test/runtest
 timeout 30 dune exec examples/kraken_orderbook.exe
 ```
 
-1,600+ test assertions across all exchanges with 100% pass rate.
+Unit tests need no credentials or network access. The examples and integration tests read live public endpoints.
 
 ## Configuration
 
@@ -290,7 +322,19 @@ export BINANCE_API_SECRET="your-secret"
 
 # Ethereum RPC (for DeFi)
 export ETH_RPC_URL="https://mainnet.infura.io/v3/your-key"
+
+# Kalshi (authenticated commands default to demo)
+export KALSHI_ENV="demo"                          # or "production"
+export KALSHI_DEMO_API_KEY="your-key-id"
+export KALSHI_DEMO_PRIVATE_KEY_PATH="/path/to/key.pem"
+# Real-money production additionally requires KALSHI_ALLOW_PRODUCTION=1
 ```
+
+Never commit keys. `.gitignore` already excludes `.env*`, `*.pem`, `*.key` and Kalshi key files.
+
+## Contributing
+
+Read [`docs/guides/STYLE.md`](docs/guides/STYLE.md) before changing OCaml code; it is the review standard. In short: Core and Async first, polymorphic-variant errors, exhaustive matches, no `Obj`, nonblocking I/O. Run `dune build` and the narrowest relevant `dune runtest` alias before opening a pull request, and the full `dune runtest` when a change crosses adapters.
 
 ## Built With
 

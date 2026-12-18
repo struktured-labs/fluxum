@@ -11,7 +11,7 @@
 (package
  (name fluxum)
  (synopsis "OCaml cryptocurrency exchange trading library")
- (description "Multi-exchange trading library supporting Binance, Kraken, Gemini, MEXC, Hyperliquid, Coinbase, and Bitrue with WebSocket and REST APIs")
+ (description "Multi-venue trading library with one normalized interface over centralized exchanges (Binance, Kraken, Gemini, OKX, Bybit, Coinbase, Hyperliquid, dYdX and others), DEX aggregators and DeFi pools, and prediction markets (Gemini Predictions, Kalshi), using WebSocket and REST APIs")
  (depends
   (ocaml (>= 5.2.0))
   (dune (>= 3.16))
