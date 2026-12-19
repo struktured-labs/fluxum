@@ -2,6 +2,12 @@
 
 open Core
 open Async
+
+(** Rate-limit classifier for {!Exchange_common.Rate_limiter}: this venue
+    reports rate limiting as HTTP 429. *)
+let is_rate_limited = function
+  | `Http (429, (_ : string)) -> true
+  | _ -> false
 module Native_types = Types
 module Types = Fluxum.Types
 
@@ -80,7 +86,7 @@ module Adapter = struct
   end
 
   let place_order t (req : Native.Order.request) =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let side_type, pair, amount, price = req in
         match (side_type, price) with
         | `Buy_limit, Some price ->
@@ -95,14 +101,14 @@ module Adapter = struct
           Deferred.return (Error (`Api_error "Limit sell requires price")))
 
   let cancel_order t ~symbol:_ ~order_id =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.cancel_order ~cfg:t.cfg ~order_id
       >>| function
       | Ok _id -> Ok ()
       | Error e -> Error e)
 
   let balances t =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.balance ~cfg:t.cfg
       >>| function
       | Ok bal -> Ok [bal]
@@ -112,7 +118,7 @@ module Adapter = struct
     Deferred.return (Error (`Api_error "Bitstamp: individual order status not supported"))
 
   let get_open_orders t ?symbol () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       match symbol with
       | Some pair ->
         Rest.open_orders ~cfg:t.cfg ~pair
@@ -130,7 +136,7 @@ module Adapter = struct
       (Error (`Api_error "Bitstamp: use user_transactions for order history"))
 
   let get_my_trades t ~symbol ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let limit = Option.value limit ~default:100 in
         Rest.user_transactions ~cfg:t.cfg ~pair:symbol ~limit ()
         >>| function
@@ -140,15 +146,15 @@ module Adapter = struct
         | Error e -> Error e)
 
   let get_symbols t () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.trading_pairs_info ~cfg:t.cfg)
 
   let get_ticker t ~symbol () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.ticker ~cfg:t.cfg ~pair:symbol)
 
   let get_order_book t ~symbol ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let group =
         match limit with
         | Some _ -> 1
@@ -157,12 +163,12 @@ module Adapter = struct
         Rest.order_book ~cfg:t.cfg ~pair:symbol ~group ())
 
   let get_recent_trades t ~symbol ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       ignore limit;
       Rest.transactions ~cfg:t.cfg ~pair:symbol ())
 
   let cancel_all_orders t ?symbol:_ () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.cancel_all_orders ~cfg:t.cfg
       >>| function
       | Ok _ -> Ok 0
@@ -177,7 +183,7 @@ module Adapter = struct
   (* ============================================================ *)
 
   let get_deposit_address t ~currency () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.deposit_address ~cfg:t.cfg ~currency)
 
   let get_deposit_history _t ?currency:_ ?status:_ ?start_time:_ ?end_time:_ ?limit:_ () =
@@ -187,7 +193,7 @@ module Adapter = struct
       (Error (`Api_error "Bitstamp: use user_transactions for deposit history"))
 
   let withdraw t ~currency ~address ~amount ?memo ?instant () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.withdraw
         ~cfg:t.cfg
         ~currency
@@ -201,7 +207,7 @@ module Adapter = struct
       | Error e -> Error e)
 
   let get_withdrawal_history t ?timedelta () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.withdrawal_requests ~cfg:t.cfg ?timedelta ())
 
   module Streams = struct

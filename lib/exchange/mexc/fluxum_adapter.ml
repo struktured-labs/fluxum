@@ -55,6 +55,12 @@
 
 open Core
 open Async
+
+(** Rate-limit classifier for {!Exchange_common.Rate_limiter}: this venue
+    reports rate limiting as `Too_many_requests. *)
+let is_rate_limited = function
+  | `Too_many_requests (_ : string) -> true
+  | _ -> false
 module Types = Fluxum.Types
 module Exchange_intf = Fluxum.Exchange_intf
 
@@ -139,7 +145,7 @@ module Adapter = struct
           () }
 
   let place_order t (req : Native.Order.request) =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V1.New_order.request t.cfg req
       >>| function
       | `Ok resp -> Ok resp
@@ -149,7 +155,7 @@ module Adapter = struct
     (* Need symbol for cancel - extract from first configured symbol or fail *)
     match t.symbols with
     | symbol :: _ ->
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Cancel_order.request
           t.cfg
           {symbol; orderId= Some order_id; origClientOrderId= None}
@@ -161,7 +167,7 @@ module Adapter = struct
         (Error (`Api_error Rest.Error.{code= -1; msg= "No symbol configured"}))
 
   let balances t =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V1.Account.request t.cfg ()
       >>| function
       | `Ok resp -> Ok resp.balances
@@ -170,7 +176,7 @@ module Adapter = struct
   let get_order_status t (order_id : Native.Order.id) =
     match t.symbols with
     | symbol :: _ ->
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Query_order.request
           t.cfg
           {symbol; orderId= Some order_id; origClientOrderId= None}
@@ -203,7 +209,7 @@ module Adapter = struct
         (Error (`Api_error Rest.Error.{code= -1; msg= "No symbol configured"}))
 
   let get_open_orders t ?symbol () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let symbol =
         match symbol with
         | Some s -> s
@@ -215,7 +221,7 @@ module Adapter = struct
         | #Rest.Error.t as e -> Error e)
 
   let get_order_history t ?symbol ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let symbol =
         match symbol with
         | Some s -> s
@@ -229,7 +235,7 @@ module Adapter = struct
         | #Rest.Error.t as e -> Error e)
 
   let get_my_trades t ~symbol ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V1.My_trades.request
         t.cfg
         {symbol; orderId= None; startTime= None; endTime= None; fromId= None; limit}
@@ -238,28 +244,28 @@ module Adapter = struct
       | #Rest.Error.t as e -> Error e)
 
   let get_symbols t () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V1.Exchange_info.request t.cfg {symbol= None}
       >>| function
       | `Ok info -> Ok info.symbols
       | #Rest.Error.t as e -> Error e)
 
   let get_ticker t ~symbol () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V1.Ticker_24hr.request t.cfg {symbol= Some symbol}
       >>| function
       | `Ok ticker -> Ok ticker
       | #Rest.Error.t as e -> Error e)
 
   let get_order_book t ~symbol ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V1.Depth.request t.cfg {symbol; limit}
       >>| function
       | `Ok depth -> Ok depth
       | #Rest.Error.t as e -> Error e)
 
   let get_recent_trades t ~symbol ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V1.Recent_trades.request t.cfg {symbol; limit}
       >>| function
       | `Ok trades -> Ok trades
@@ -271,7 +277,7 @@ module Adapter = struct
   let cancel_all_orders t ?symbol () =
     match symbol with
     | Some sym ->
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         V1.Cancel_all_orders.request t.cfg {symbol= sym}
         >>| function
         | `Ok orders -> Ok (List.length orders)
@@ -280,7 +286,7 @@ module Adapter = struct
       (* Cancel for first configured symbol if none provided *)
       (match t.symbols with
        | sym :: _ ->
-         Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+         Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
            V1.Cancel_all_orders.request t.cfg {symbol= sym}
            >>| function
            | `Ok orders -> Ok (List.length orders)
@@ -294,14 +300,14 @@ module Adapter = struct
   (* ============================================================ *)
 
   let get_deposit_address t ~currency ?network () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V1.Deposit_address.request t.cfg {coin= currency; network}
       >>| function
       | `Ok resp -> Ok resp
       | #Rest.Error.t as e -> Error e)
 
   let get_deposit_history t ?currency ?status ?start_time ?end_time ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let mexc_status =
         Option.map status ~f:(function
           | Types.Transfer_status.Pending -> 3
@@ -330,7 +336,7 @@ module Adapter = struct
         | #Rest.Error.t as e -> Error e)
 
   let withdraw t ~currency ~address ~amount ?network ?memo () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       V1.Withdraw.request
         t.cfg
         { coin= currency
@@ -344,7 +350,7 @@ module Adapter = struct
       | #Rest.Error.t as e -> Error e)
 
   let get_withdrawal_history t ?currency ?status ?start_time ?end_time ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let mexc_status =
         Option.map status ~f:(function
           | Types.Transfer_status.Pending -> "APPLY"

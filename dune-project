@@ -11,7 +11,7 @@
 (package
  (name fluxum)
  (synopsis "OCaml cryptocurrency exchange trading library")
- (description "Multi-exchange trading library supporting Binance, Kraken, Gemini, MEXC, Hyperliquid, Coinbase, and Bitrue with WebSocket and REST APIs")
+ (description "Multi-venue trading library with one normalized interface over centralized exchanges (Binance, Kraken, Gemini, OKX, Bybit, Coinbase, Hyperliquid, dYdX and others), DEX aggregators and DeFi pools, and prediction markets (Gemini Predictions, Kalshi), using WebSocket and REST APIs")
  (depends
   (ocaml (>= 5.2.0))
   (dune (>= 3.16))
@@ -30,11 +30,23 @@
   (curl (>= 0.9.0))
   csvfields
   (ppx_csv_conv (>= v0.17.0))
-  ppx_make
+  (ppx_make (< 0.4.0))
   (async_websocket (>= v0.17.0))
   ctypes
   ctypes-foreign
   mirage-crypto
+  (mirage-crypto-ec (>= 1.0.0))
+  (mirage-crypto-pk (>= 1.0.0))
+  (mirage-crypto-rng (>= 1.0.0))
+  (x509 (>= 1.0.0))
+  (core_unix (>= v0.17.0))
+  (bin_prot (>= v0.17.0))
+  (ppx_bin_prot (>= v0.17.0))
+  (cryptokit (>= 1.16))
+  (zarith (>= 1.12))
+  (cstruct (>= 6.0.0))
+  (logs (>= 0.7.0))
+  (ppx_expect (>= v0.17.0))
   (secp256k1 (>= 0.4.4))
   (msgpck (>= 1.7))
   (odoc :with-doc)))

@@ -77,6 +77,12 @@
 
 open Core
 open Async
+
+(** Rate-limit classifier for {!Exchange_common.Rate_limiter}: this venue
+    reports rate limiting as HTTP 429. *)
+let is_rate_limited = function
+  | `Http (429, (_ : string)) -> true
+  | _ -> false
 module Types = Fluxum.Types
 module Exchange_intf = Fluxum.Exchange_intf
 module Rest = Rest
@@ -195,7 +201,7 @@ module Adapter = struct
                "Private key required for Hyperliquid trading - provide private_key when \
                 creating adapter"))
     | Some private_key ->
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         (* Place order with default grouping "na" (no grouping) *)
         Rest.place_order ~cfg:t.cfg ~private_key ~orders:[req] ~grouping:"na" ()
         >>| function
@@ -219,7 +225,7 @@ module Adapter = struct
            (Error
               (`Api_error "User address required to determine asset ID for cancellation"))
        | Some user ->
-         Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+         Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
            (* Fetch open orders to find the asset ID *)
            Rest.open_orders t.cfg ~user
            >>= function
@@ -290,7 +296,7 @@ module Adapter = struct
       Deferred.return
         (Error (`Api_error "Private key required for Hyperliquid withdrawals"))
     | Some private_key ->
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         (* Check if mainnet or testnet based on cfg *)
         let is_mainnet =
           String.is_substring t.cfg.rest_url ~substring:"api.hyperliquid.xyz"
@@ -312,7 +318,7 @@ module Adapter = struct
     match t.user with
     | None -> Deferred.return (Error (`Api_error "User wallet address required"))
     | Some user ->
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         (* Look back 90 days by default *)
         let now_ms =
           Int64.of_float
@@ -346,7 +352,7 @@ module Adapter = struct
     match t.user with
     | None -> Deferred.return (Error (`Api_error "User wallet address required"))
     | Some user ->
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         (* Look back 90 days by default *)
         let now_ms =
           Int64.of_float
@@ -387,7 +393,7 @@ module Adapter = struct
     | None ->
       Deferred.return (Error (`Api_error "User address required for balance queries"))
     | Some user ->
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         Rest.clearinghouse_state t.cfg ~user
         >>| function
         | Ok state -> Ok [state] (* Wrap in list for consistency *)
@@ -397,7 +403,7 @@ module Adapter = struct
     match t.user with
     | None -> Deferred.return (Error (`Api_error "User address required"))
     | Some user ->
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         Rest.open_orders t.cfg ~user
         >>| function
         | Ok orders ->
@@ -410,7 +416,7 @@ module Adapter = struct
     match t.user with
     | None -> Deferred.return (Error (`Api_error "User address required"))
     | Some user ->
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         Rest.open_orders t.cfg ~user
         >>| function
         | Ok orders -> Ok orders
@@ -427,7 +433,7 @@ module Adapter = struct
     match t.user with
     | None -> Deferred.return (Error (`Api_error "User address required"))
     | Some user ->
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         Rest.user_fills t.cfg ~user
         >>| function
         | Ok fills ->
@@ -444,14 +450,14 @@ module Adapter = struct
   (* ============================================================ *)
 
   let get_symbols (t : t) () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.meta t.cfg
       >>| function
       | Ok meta -> Ok meta.universe
       | Error e -> Error e)
 
   let get_ticker (t : t) ~symbol () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.meta_and_asset_ctxs t.cfg
       >>| function
       | Ok (meta, ctxs) ->
@@ -468,7 +474,7 @@ module Adapter = struct
       | Error e -> Error e)
 
   let get_order_book (t : t) ~symbol ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       let _ = limit in
         (* Hyperliquid doesn't support limit, ignore *)
         Rest.l2_book t.cfg ~coin:symbol
@@ -477,7 +483,7 @@ module Adapter = struct
         | Error e -> Error e)
 
   let get_recent_trades (t : t) ~symbol ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Rest.recent_trades t.cfg ~coin:symbol
       >>| function
       | Ok trades ->

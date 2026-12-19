@@ -54,6 +54,7 @@ Each exchange follows this structure:
 - OKX/Bybit: Complete (REST + WebSocket, order book)
 - Hyperliquid: Complete (REST + WebSocket, order book, trading)
 - MEXC/Coinbase/Bitstamp/Bitrue/dYdX: Partial to complete
+- Kalshi: Prediction markets (REST + WebSocket, demo by default; production needs `KALSHI_ALLOW_PRODUCTION=1`)
 
 ### Adding a New Exchange
 

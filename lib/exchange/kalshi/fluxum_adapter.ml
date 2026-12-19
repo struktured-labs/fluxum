@@ -21,6 +21,12 @@
 
 open Core
 open Async
+
+(** Rate-limit classifier for {!Exchange_common.Rate_limiter}: this venue
+    reports rate limiting as `Rate_limited. *)
+let is_rate_limited = function
+  | `Rate_limited -> true
+  | _ -> false
 module Types = Fluxum.Types
 
 module Adapter = struct
@@ -204,7 +210,7 @@ module Adapter = struct
     Cfg.api_host
 
   let prediction_list_events (t : t) ?status ?series_ticker ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Prediction_markets.List_events.get ~host:(host t) ?status ?series_ticker ?limit ()
       >>| function
       | Ok events ->
@@ -222,7 +228,7 @@ module Adapter = struct
       | Error e -> Error e)
 
   let prediction_list_markets (t : t) ?status ?event_ticker ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Prediction_markets.List_markets.get ~host:(host t) ?status ?event_ticker ?limit ()
       >>| function
       | Ok markets ->
@@ -240,7 +246,7 @@ module Adapter = struct
       | Error e -> Error e)
 
   let prediction_get_event (t : t) ~event_ticker () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Prediction_markets.Get_event.get ~host:(host t) ~event_ticker ()
       >>| function
       | Ok event ->
@@ -250,7 +256,7 @@ module Adapter = struct
       | Error e -> Error e)
 
   let prediction_get_market (t : t) ~ticker () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Prediction_markets.Get_market.get ~host:(host t) ~ticker ()
       >>| function
       | Ok market ->
@@ -265,7 +271,7 @@ module Adapter = struct
       return (Error (`Api_error
         (sprintf "prediction price %d out of range [1, 99] cents" p)))
     | _ ->
-      Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+      Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
         Prediction_markets.Place_order.post ~cfg:t.cfg request
         >>| function
         | Ok order ->
@@ -275,14 +281,14 @@ module Adapter = struct
         | Error e -> Error e)
 
   let prediction_cancel_order (t : t) ~order_id =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Prediction_markets.Cancel_order.delete ~cfg:t.cfg ~order_id ()
       >>| function
       | Ok `Deleted -> Ok ()
       | Error e -> Error e)
 
   let prediction_active_orders (t : t) ?ticker ?limit () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Prediction_markets.Get_orders.get ~cfg:t.cfg ~status:"resting" ?ticker ?limit ()
       >>| function
       | Ok orders ->
@@ -300,7 +306,7 @@ module Adapter = struct
       | Error e -> Error e)
 
   let prediction_positions (t : t) ?ticker () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Prediction_markets.Get_positions.get ~cfg:t.cfg ?ticker ()
       >>| function
       | Ok positions ->
@@ -318,7 +324,7 @@ module Adapter = struct
       | Error e -> Error e)
 
   let prediction_balance (t : t) () =
-    Exchange_common.Rate_limiter.with_rate_limit_retry t.rate_limiter ~f:(fun () ->
+    Exchange_common.Rate_limiter.with_rate_limit_retry ~is_rate_limited t.rate_limiter ~f:(fun () ->
       Prediction_markets.Get_balance.get ~cfg:t.cfg ()
       >>| function
       | Ok b ->
