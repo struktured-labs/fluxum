@@ -13,7 +13,7 @@
  (synopsis "OCaml cryptocurrency exchange trading library")
  (description "Multi-venue trading library with one normalized interface over centralized exchanges (Binance, Kraken, Gemini, OKX, Bybit, Coinbase, Hyperliquid, dYdX and others), DEX aggregators and DeFi pools, and prediction markets (Gemini Predictions, Kalshi), using WebSocket and REST APIs")
  (depends
-  (ocaml (>= 5.2.0))
+  (ocaml (>= 5.5.0))
   (dune (>= 3.16))
   (core (>= v0.17.0))
   (async (>= v0.17.0))
@@ -30,7 +30,7 @@
   (curl (>= 0.9.0))
   csvfields
   (ppx_csv_conv (>= v0.17.0))
-  (ppx_make (< 0.4.0))
+  (ppx_make (>= 0.4.0))
   (async_websocket (>= v0.17.0))
   ctypes
   ctypes-foreign

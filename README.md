@@ -102,7 +102,7 @@ Kalshi markets, events, order books, trades, orders, positions and balance are u
 
 ### Prerequisites
 
-- OCaml 5.2.0+
+- OCaml 5.5.0+
 - opam
 - System: `libcurl4-openssl-dev`, `libssl-dev`, `pkg-config`
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1) built with the `schnorrsig`, `extrakeys`, `ecdh` and `recovery` modules (needed by the `secp256k1` opam package for Ethereum and Solana signing)
