@@ -15,6 +15,7 @@ let bitstamp_command = Bitstamp.command
 let dydx_command = Dydx.command
 let jupiter_command = Jupiter.command
 let oneinch_command = Oneinch.command
+let lcx_liberty_command = Lcx_liberty.command
 let uniswapv3_command = Uniswapv3.command
 let kalshi_command = Kalshi.command
 let gateio_command = Gateio.command
@@ -2286,6 +2287,7 @@ let command =
     ; ("dydx", dydx_command)
     ; ("jupiter", jupiter_command)
     ; ("1inch", oneinch_command)
+    ; ("lcx-liberty", lcx_liberty_command)
     ; ("uniswapv3", uniswapv3_command)
     ; ("kalshi", kalshi_command)
     ; ("gateio", gateio_command)
