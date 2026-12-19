@@ -39,7 +39,7 @@ jobs:
     - name: Set up OCaml
       uses: ocaml/setup-ocaml@v2
       with:
-        ocaml-compiler: 5.2.0
+        ocaml-compiler: 5.5.2
         opam-depext: false
         opam-disable-sandboxing: true
 
@@ -139,7 +139,7 @@ jobs:
     - name: Set up OCaml
       uses: ocaml/setup-ocaml@v2
       with:
-        ocaml-compiler: 5.2.0
+        ocaml-compiler: 5.5.2
         opam-depext: false
         opam-disable-sandboxing: true
 
@@ -239,7 +239,7 @@ jobs:
     - name: Set up OCaml
       uses: ocaml/setup-ocaml@v2
       with:
-        ocaml-compiler: 5.2.0
+        ocaml-compiler: 5.5.2
         opam-depext: false
         opam-disable-sandboxing: true
 

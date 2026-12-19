@@ -50,7 +50,7 @@ module T = struct
 
   let create ?update_time =
     let update_time = Option.value_or_thunk update_time ~default:Timestamp.now in
-    make_t ~update_time
+    make ~update_time
     
   let rec on_trade ?(update_source = `Trade) ?timestamp
       ?(avg_trade_price : float option) ?(fee_usd : float = 0.) t
