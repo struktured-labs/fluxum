@@ -1,7 +1,15 @@
 (library
  (name lcx_liberty)
  (public_name fluxum.lcx_liberty)
- (modules cfg rest fluxum_adapter lcx_liberty)
+ (modules
+  api_error
+  api_types
+  cfg
+  cli
+  fluxum_adapter
+  lcx_liberty
+  request_body
+  rest)
  (libraries
   core
   async
@@ -9,6 +17,7 @@
   uri
   yojson
   ppx_deriving_yojson.runtime
+  exchange_common
   fluxum)
  (preprocess
   (pps ppx_jane ppx_deriving_yojson))

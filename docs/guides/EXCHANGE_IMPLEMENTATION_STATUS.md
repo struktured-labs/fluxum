@@ -59,7 +59,7 @@ This document tracks the implementation status of all exchange adapters in Fluxu
 | Osmosis | Cosmos | Weighted | ✅ | Production |
 | dYdX | Cosmos | Order Book | ✅ | Production |
 | 1inch | Multi | Aggregator | ✅ | Production |
-| LCX Liberty | Multi (EVM) | Aggregator | Quotes only | Experimental |
+| LCX Liberty | Multi (EVM) | Aggregator | Quotes and unsigned swaps ([details](../exchanges/LCX_LIBERTY.md)) | Experimental |
 
 ### Perpetuals DEXes
 

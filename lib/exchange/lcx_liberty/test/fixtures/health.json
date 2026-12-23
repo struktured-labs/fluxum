@@ -1,0 +1,1 @@
+{"status":"ok","rpc":{"enabled":true,"movedBack":[{"behindBlocks":0,"chainId":999,"forSeconds":4965,"host":"rpc.hyperliquid.xyz"},{"behindBlocks":0,"chainId":9745,"forSeconds":4965,"host":"rpc.plasma.to"}],"switches":4,"watchedChains":22},"delivery":{"refused":0,"unverified":0,"verified":263}}

@@ -40,7 +40,7 @@ A high-performance, multi-venue cryptocurrency trading library built with OCaml,
 |------------|-------|-----------|------|------------|---------|---------|
 | **Jupiter** | Solana | - | Y | Y | - | Y |
 | **1inch** | EVM | - | Y | Y | - | Y |
-| **LCX Liberty** | EVM | - | Y | Y | - | Y |
+| **LCX Liberty** | EVM | - | Y | Y | - | - |
 
 ## Supported DeFi Protocols
 

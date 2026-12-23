@@ -1,12 +1,28 @@
-(executable
- (name run_tests)
- (modules run_tests)
- (libraries core yojson lcx_liberty fluxum)
+(executables
+ (names run_tests client_tests cli_driver)
+ (libraries
+  core
+  core_unix.command_unix
+  async
+  cohttp-async
+  uri
+  yojson
+  lcx_liberty
+  fluxum)
  (preprocess
   (pps ppx_jane))
  (flags :standard -open Core))
 
 (rule
  (alias runtest)
+ (deps
+  (glob_files fixtures/*.json))
  (action
   (run ./run_tests.exe)))
+
+(rule
+ (alias runtest)
+ (deps
+  (glob_files fixtures/*.json))
+ (action
+  (run ./client_tests.exe %{exe:cli_driver.exe})))

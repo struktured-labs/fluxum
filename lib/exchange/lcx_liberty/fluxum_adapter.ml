@@ -8,6 +8,8 @@
     {b Features:}
     - ✅ Quotes: priced route with pool split, block number, min output
     - ✅ Calldata: [Rest.swap] returns the unsigned transaction as data
+    - ✅ The rest of the developer API, through [Rest]: approvals, prices,
+      cross-chain routes, bundles, stablecoins, real-world assets, history
     - ✅ Ticker and two-sided synthetic book from quotes
     - ✅ Token list and served chains
     - ❌ Trading operations (signing and broadcasting are not implemented)
@@ -18,7 +20,8 @@
     - The minimum output is enforced on chain by LCX's router
 
     {b Authentication:}
-    - Every endpoint needs a key, sent as [Authorization: Bearer <key>]
+    - Every endpoint except [/health] and [/ready] needs a key, sent as
+      [Authorization: Bearer <key>]
     - Set it in the [LCX_API_KEY] environment variable
 
     {b Symbol Format:}
@@ -34,9 +37,13 @@ module Types = Fluxum.Types
 module Exchange_intf = Fluxum.Exchange_intf
 
 module Adapter = struct
-  type t = {cfg: (module Cfg.S)}
+  type t =
+    { cfg: (module Cfg.S)
+    ; max_symbols: int }
 
-  let create ~cfg () = {cfg}
+  (** [max_symbols] bounds {!get_symbols}: LCX indexes over 100,000 tokens on
+      Ethereum alone, 200 to a page. *)
+  let create ~cfg ?(max_symbols = Rest.default_max_tokens) () = {cfg; max_symbols}
 
   module Venue = struct
     let t = Types.Venue.Lcx_liberty
@@ -175,9 +182,17 @@ module Adapter = struct
       | Error msg -> unsupported msg
       | Ok pair -> f pair
 
+  (** The deepest tokens first, page by page up to [max_symbols]. *)
   let get_symbols (t : t) () =
-    Rest.tokens t.cfg ~limit:200 ()
-    >>| Result.map ~f:(fun (page : Rest.Types.tokens_page) -> page.tokens)
+    Rest.all_tokens t.cfg ~max_tokens:t.max_symbols ()
+    >>| Result.map ~f:(fun (listing : Rest.Token_listing.t) ->
+      (match listing.next_offset with
+       | None -> ()
+       | Some _ ->
+         Log.Global.info
+           "LCX Liberty: listed the first %d tokens, more are indexed"
+           (List.length listing.tokens));
+      listing.tokens)
 
   (** Quote for one human unit of the base token. *)
   let get_ticker (t : t) ~symbol () =
@@ -226,7 +241,7 @@ module Adapter = struct
     let symbol_info (token : Native.Symbol_info.t) : Types.Symbol_info.t =
       { venue= Venue.t
       ; symbol= token.address
-      ; base_currency= token.symbol
+      ; base_currency= Option.value token.symbol ~default:token.address
       ; quote_currency= ""
       ; status=
           (match token.listed with
@@ -236,18 +251,25 @@ module Adapter = struct
       ; tick_size= None
       ; quote_increment= None }
 
-    (** ["IN-OUT"] from the route's hop symbols, else token addresses. *)
+    (** ["IN-OUT"]. The native coin goes by its own symbol: its hops say WETH
+        because pools hold the wrapped token, but the quote trades ETH. Other
+        tokens take their hop symbol, or their address without one. *)
     let pair_symbol (q : Rest.Types.quote) =
+      let label ~token ~hop_symbol =
+        let native_symbol =
+          match String.equal token Rest.Tokens.native with
+          | true -> Rest.Chains.native_symbol q.chainId
+          | false -> None
+        in
+          Option.first_some native_symbol hop_symbol |> Option.value ~default:token
+      in
       let hops = List.concat_map q.routes ~f:(fun (r : Rest.Types.route) -> r.hops) in
-      let first_in =
-        List.hd hops |> Option.bind ~f:(fun (h : Rest.Types.hop) -> h.tokenInSymbol)
-      in
-      let last_out =
-        List.last hops |> Option.bind ~f:(fun (h : Rest.Types.hop) -> h.tokenOutSymbol)
-      in
-        match first_in, last_out with
-        | Some i, Some o -> sprintf "%s-%s" i o
-        | None, _ | _, None -> sprintf "%s-%s" q.input.token q.output.token
+      let first_in = Option.bind (List.hd hops) ~f:(fun hop -> hop.tokenInSymbol) in
+      let last_out = Option.bind (List.last hops) ~f:(fun hop -> hop.tokenOutSymbol) in
+        sprintf
+          "%s-%s"
+          (label ~token:q.input.token ~hop_symbol:first_in)
+          (label ~token:q.output.token ~hop_symbol:last_out)
 
     let ticker (q : Native.Ticker.t) : (Types.Ticker.t, string) Result.t =
       let open Result.Let_syntax in
@@ -308,19 +330,20 @@ module Adapter = struct
       Error "LCX Liberty is an EVM DEX - use a block explorer"
 
     let error (e : Native.Error.t) : Types.Error.t =
-      match e with
-      | `Unauthorized -> Types.Error.Auth_failed
-      | `Api api when Rest.Error.Api.is_rate_limited api -> Types.Error.Rate_limited
-      | `Api {status= 401; _} -> Types.Error.Auth_failed
-      | `Api {code; message; _} ->
-        Types.Error.Exchange_specific {venue= Venue.t; code; message}
-      | `Http (code, msg) ->
+      let specific code =
         Types.Error.Exchange_specific
-          {venue= Venue.t; code= Int.to_string code; message= msg}
-      | `Json_parse msg ->
-        Types.Error.Exchange_specific {venue= Venue.t; code= "json"; message= msg}
-      | `Api_error msg ->
-        Types.Error.Exchange_specific {venue= Venue.t; code= "api"; message= msg}
+          {venue= Venue.t; code; message= Rest.Error.to_string e}
+      in
+        match e with
+        | `Missing_api_key | `Unauthorized _ -> Types.Error.Auth_failed
+        | `Network exn -> Types.Error.Transport exn
+        | `Api api when Rest.Error.Api.is_rate_limited api -> Types.Error.Rate_limited
+        | `Api {code; message; _} ->
+          Types.Error.Exchange_specific {venue= Venue.t; code; message}
+        | `Http (status, _) -> specific (Int.to_string status)
+        | `Timeout _ -> specific "timeout"
+        | `Json_parse _ -> specific "json"
+        | `Api_error _ -> specific "api"
   end
 end
 

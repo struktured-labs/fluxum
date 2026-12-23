@@ -1,556 +1,389 @@
-(** LCX Liberty DEX REST API (read-only quote path)
-
-    LCX Liberty DEX is an EVM DEX aggregator. One [POST /v1/quote] returns a
-    priced route (split across pools, pinned to a block), and [POST /v1/swap]
-    returns the same quote plus unsigned calldata for the taker's wallet.
-
-    This module only {e reads}: it requests quotes, routes, tokens and chains,
-    and returns the calldata from [/v1/swap] as data. It never signs, never
-    broadcasts ([/v1/submit] is deliberately not bound), and never holds a
-    private key.
-
-    Wire format, from LCX's public docs at https://dex.lcx.com/docs and the
-    types shipped in the [lcx-liberty-sdk] npm package (1.10.1):
-    - Base URL [https://swap-api.lcx.com], every path under [/v1]
-    - [Authorization: Bearer <key>]; JSON bodies
-    - Every response is [{"success": bool, "data": ...}] on success or
-      [{"success": false, "code": ..., "message": ...}] on failure. A
-      [success: false] body can arrive with HTTP 200, so the envelope, not the
-      status, decides.
-    - Amounts are base-unit integer strings, in and out. *)
-
 open Core
 open Async
+module Error = Api_error
+module Types = Api_types
+module Body = Request_body
+module Sell = Request_body.Sell
+module Venue_filter = Request_body.Venue_filter
+module Pull = Request_body.Pull
+module Bundle = Request_body.Bundle
 
-(* ============================================================ *)
-(* Error Types *)
-(* ============================================================ *)
-
-module Error = struct
-  (** A failure the API described: stable [code], human [message]. *)
-  module Api = struct
-    type t =
-      { status: int
-      ; code: string
-      ; message: string }
-    [@@deriving sexp, compare, equal]
-
-    let is_rate_limited t =
-      match t.code with
-      | "RATE_LIMITED" | "QUOTA_EXCEEDED" | "TEMPORARILY_BLOCKED" -> true
-      | _ -> t.status = 429
-
-    (** The pair or size could not be routed; a smaller amount may work. *)
-    let is_no_liquidity t =
-      match t.code with
-      | "no_route" | "insufficient_liquidity" | "impact_too_high" -> true
-      | _ -> false
-
-    let is_quote_expired t = String.equal t.code "QUOTE_EXPIRED" || t.status = 410
-  end
-
-  type http = [`Http of int * string]
-  type json = [`Json_parse of string]
-  type api_error = [`Api_error of string]
-  type api = [`Api of Api.t]
-  type unauthorized = [`Unauthorized]
-
-  type t =
-    [ http
-    | json
-    | api_error
-    | api
-    | unauthorized ]
-
-  let sexp_of_t = function
-    | `Http (code, msg) ->
-      Sexp.List [Sexp.Atom "Http"; Sexp.Atom (sprintf "%d: %s" code msg)]
-    | `Json_parse msg -> Sexp.List [Sexp.Atom "Json_parse"; Sexp.Atom msg]
-    | `Api_error msg -> Sexp.List [Sexp.Atom "Api_error"; Sexp.Atom msg]
-    | `Api api -> Sexp.List [Sexp.Atom "Api"; Api.sexp_of_t api]
-    | `Unauthorized ->
-      Sexp.List
-        [ Sexp.Atom "Unauthorized"
-        ; Sexp.Atom (sprintf "API key required (set %s)" Cfg.api_key_env_var) ]
-
-  let to_string t = Sexp.to_string_hum (sexp_of_t t)
-end
+type 'a response = ('a, Error.t) Deferred.Result.t
 
 (* ============================================================ *)
 (* Constants *)
 (* ============================================================ *)
 
-(** Chain IDs the aggregator indexes, keyed as [/v1/chains] keys them.
-    A convenience, not a gate: [chains] says what is served right now. *)
 module Chains = struct
-  let all =
-    [ ("ethereum", 1)
-    ; ("optimism", 10)
-    ; ("bnb", 56)
-    ; ("polygon", 137)
-    ; ("robinhood", 4663)
-    ; ("base", 8453)
-    ; ("arbitrum", 42161)
-    ; ("avalanche", 43114)
-    ; ("unichain", 130)
-    ; ("monad", 143)
-    ; ("hyperevm", 999)
-    ; ("arc", 5042)
-    ; ("worldchain", 480)
-    ; ("cronos", 25)
-    ; ("ink", 57073)
-    ; ("linea", 59144)
-    ; ("soneium", 1868)
-    ; ("plasma", 9745)
-    ; ("megaeth", 4326)
-    ; ("gnosis", 100)
-    ; ("sonic", 146)
-    ; ("zksync", 324) ]
+  type t =
+    { key: string
+    ; chain_id: int
+    ; native_symbol: string }
+  [@@deriving sexp, compare, equal]
 
-  let of_key key = List.Assoc.find all ~equal:String.equal (String.lowercase key)
+  let all =
+    [ ("ethereum", 1, "ETH")
+    ; ("optimism", 10, "ETH")
+    ; ("bnb", 56, "BNB")
+    ; ("polygon", 137, "POL")
+    ; ("robinhood", 4663, "ETH")
+    ; ("base", 8453, "ETH")
+    ; ("arbitrum", 42161, "ETH")
+    ; ("avalanche", 43114, "AVAX")
+    ; ("unichain", 130, "ETH")
+    ; ("monad", 143, "MON")
+    ; ("hyperevm", 999, "HYPE")
+    ; ("arc", 5042, "USDC")
+    ; ("worldchain", 480, "ETH")
+    ; ("cronos", 25, "CRO")
+    ; ("ink", 57073, "ETH")
+    ; ("linea", 59144, "ETH")
+    ; ("soneium", 1868, "ETH")
+    ; ("plasma", 9745, "XPL")
+    ; ("megaeth", 4326, "ETH")
+    ; ("gnosis", 100, "XDAI")
+    ; ("sonic", 146, "S")
+    ; ("zksync", 324, "ETH") ]
+    |> List.map ~f:(fun (key, chain_id, native_symbol) -> {key; chain_id; native_symbol})
+
+  let of_key key =
+    List.find_map all ~f:(fun t ->
+      Option.some_if (String.equal t.key (String.lowercase key)) t.chain_id)
+
+  let native_symbol chain_id =
+    List.find_map all ~f:(fun t -> Option.some_if (t.chain_id = chain_id) t.native_symbol)
 end
 
 module Tokens = struct
-  (** The zero address, which every endpoint treats as the chain's native asset. *)
   let native = "0x0000000000000000000000000000000000000000"
-
-  (* Ethereum Mainnet *)
   let weth = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"
   let usdc = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
   let usdt = "0xdAC17F958D2ee523a2206206994597C13D831ec7"
   let wbtc = "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599"
 end
 
-(* ============================================================ *)
-(* Response Types *)
-(* ============================================================ *)
+module Idempotency_key = struct
+  type t = string
 
-module Types = struct
-  (** Sell side of a quote. [decimals] is [None] for a token the index has none for. *)
-  type input =
-    { token: string
-    ; amount: string (** base units *)
-    ; decimals: int option [@default None] }
-  [@@deriving yojson {strict= false}, sexp]
+  let max_length = 128
 
-  (** Buy side of a quote. [minimumAmount] is the on-chain floor implied by
-      [slippageBps]; the router reverts below it. *)
-  type output =
-    { token: string
-    ; amount: string (** base units, after fee *)
-    ; minimumAmount: string (** base units *)
-    ; decimals: int option [@default None] }
-  [@@deriving yojson {strict= false}, sexp]
+  let of_string key =
+    let visible_ascii c = Char.between c ~low:'!' ~high:'~' in
+      match
+        (not (String.is_empty key))
+        && String.length key <= max_length
+        && String.for_all key ~f:visible_ascii
+      with
+      | true -> Ok key
+      | false ->
+        Error
+          (sprintf "idempotency key must be 1 to %d visible ASCII characters" max_length)
 
-  (** One pool hop. The symbol/decimals fields are named in LCX's docs but not
-      in the SDK's [Hop] type, so they are optional. *)
-  type hop =
-    { pool: string [@default ""]
-    ; dex: string [@default ""]
-    ; family: string [@default ""]
-    ; tokenIn: string [@default ""]
-    ; tokenOut: string [@default ""]
-    ; tokenInSymbol: string option [@default None]
-    ; tokenOutSymbol: string option [@default None]
-    ; tokenInDecimals: int option [@default None]
-    ; tokenOutDecimals: int option [@default None] }
-  [@@deriving yojson {strict= false}, sexp]
-
-  (** One leg of the split: its share of the input, its output and its path. *)
-  type route =
-    { amountIn: string
-    ; amountOut: string
-    ; hops: hop list [@default []] }
-  [@@deriving yojson {strict= false}, sexp]
-
-  (** Integrator fee the quote was priced with. [bps] is 0 with no integrator. *)
-  type fee =
-    { amount: string [@default "0"]
-    ; bps: int [@default 0]
-    ; grossAmount: string option [@default None]
-    ; integrator: string option [@default None]
-    ; integratorSource: string option [@default None]
-    ; token: string option [@default None]
-    ; usd: float option [@default None]
-    ; status: string option [@default None] }
-  [@@deriving yojson {strict= false}, sexp]
-
-  (** A priced route. Quotes expire 120 seconds after [createdAt]. *)
-  type quote =
-    { quoteId: string
-    ; chainId: int
-    ; input: input
-    ; output: output
-    ; priceImpactPct: float option [@default None]
-      (** Percent of input value lost. [None]: a side can't be priced; warn. *)
-    ; gasEstimateWei: string option [@default None]
-    ; gasFeeUSD: float option [@default None]
-    ; blockNumber: int (** chain state the price was computed against *)
-    ; createdAt: int (** Unix seconds *)
-    ; expiresAt: int (** Unix seconds *)
-    ; slippageBps: int [@default 50]
-    ; routes: route list [@default []]
-    ; venues: string list [@default []]
-    ; spender: string option [@default None] (** router contract to approve *)
-    ; stale: bool [@default false] (** index was behind the chain head *)
-    ; fee: fee option [@default None]
-    ; nativeIn: bool [@default false]
-    ; nativeOut: bool [@default false]
-    ; otcRecommended: bool [@default false]
-    ; usdValueIn: float option [@default None]
-    ; usdValueOut: float option [@default None] }
-  [@@deriving yojson {strict= false}, sexp]
-
-  (** [data] of [POST /v1/quote]. *)
-  type quote_response = {quote: quote} [@@deriving yojson {strict= false}, sexp]
-
-  (** Unsigned calldata, ready for a wallet's [sendTransaction]. Returned as
-      data only; this library never signs or sends it. *)
-  type transaction =
-    { to_: string [@key "to"]
-    ; data: string
-    ; value: string
-    ; chainId: int option [@default None]
-    ; deadline: string option [@default None]
-    ; minAmountOut: string option [@default None]
-    ; routerDeployed: bool option [@default None]
-      (** [Some false]: no router on this chain, nothing to send *) }
-  [@@deriving yojson {strict= false}, sexp]
-
-  (** [data] of [POST /v1/swap]: the quote plus its calldata. [permitData]
-      (EIP-2612 typed data, when the input token supports it) is not parsed. *)
-  type swap =
-    { quote: quote
-    ; transaction: transaction }
-  [@@deriving yojson {strict= false}, sexp]
-
-  type token =
-    { address: string
-    ; symbol: string
-    ; name: string [@default ""]
-    ; decimals: int
-    ; chainId: int option [@default None]
-    ; logo: string option [@default None]
-    ; listed: bool option [@default None]
-      (** LCX vouches the contract is the token its symbol claims *)
-    ; verified: bool option [@default None]
-    ; thinLiquidity: bool option [@default None]
-    ; poolCount: int option [@default None] }
-  [@@deriving yojson {strict= false}, sexp]
-
-  (** [data] of [GET /v1/tokens]. *)
-  type tokens_page =
-    { tokens: token list
-    ; hasMore: bool [@default false]
-    ; nextOffset: int option [@default None] }
-  [@@deriving yojson {strict= false}, sexp]
-
-  type chain =
-    { chainId: int
-    ; key: string
-    ; name: string
-    ; nativeSymbol: string [@default ""]
-    ; available: bool [@default true]
-    ; ageSeconds: float option [@default None] }
-  [@@deriving yojson {strict= false}, sexp]
-
-  (** [data] of [GET /v1/chains]. *)
-  type chains_response = {chains: chain list} [@@deriving yojson {strict= false}, sexp]
-
-  (* ---------------------------------------------------------- *)
-  (* Derived views *)
-  (* ---------------------------------------------------------- *)
-
-  (** Base-unit integer string to float. Precise enough for ratios and
-      display, not for on-chain arithmetic. *)
-  let units_to_float s =
-    match Float.of_string_opt (String.strip s) with
-    | Some f when Float.is_finite f -> Ok f
-    | Some _ | None -> Error (sprintf "invalid base-unit amount: %S" s)
-
-  let scale ~decimals units =
-    let open Result.Let_syntax in
-    let%bind raw = units_to_float units in
-      Ok (raw /. Float.(10. ** of_int decimals))
-
-  (** How the input is split across route legs: each leg with its share of
-      [input.amount], 0.0 to 1.0. *)
-  let route_split (q : quote) : ((route * float) list, string) Result.t =
-    let open Result.Let_syntax in
-    let%bind total = units_to_float q.input.amount in
-      match Float.(total > 0.) with
-      | false -> Error "quote input amount must be positive"
-      | true ->
-        Result.all
-          (List.map q.routes ~f:(fun (leg : route) ->
-             let%map leg_in = units_to_float leg.amountIn in
-               (leg, leg_in /. total)))
-
-  (** Execution price: output tokens per input token, in human units.
-      Needs both sides' decimals. *)
-  let price (q : quote) : (float, string) Result.t =
-    let open Result.Let_syntax in
-    match q.input.decimals, q.output.decimals with
-    | Some in_dec, Some out_dec ->
-      let%bind in_amt = scale ~decimals:in_dec q.input.amount in
-      let%bind out_amt = scale ~decimals:out_dec q.output.amount in
-        (match Float.(in_amt > 0. && out_amt > 0.) with
-         | true -> Ok (out_amt /. in_amt)
-         | false -> Error "quote amounts must be positive")
-    | None, _ | _, None -> Error "token decimals unknown, cannot price quote"
-
-  (** Seconds of validity left at [now] (Unix seconds); negative once expired. *)
-  let seconds_left (q : quote) ~now = q.expiresAt - now
+  let to_string = Fn.id
 end
 
 (* ============================================================ *)
-(* Envelope decoding (pure, unit-tested) *)
+(* Decoding *)
 (* ============================================================ *)
 
-let api_error_of_body ~status json : Error.Api.t =
-  let str key =
-    match Yojson.Safe.Util.member key json with
-    | `String s -> Some s
-    | _ -> None
+let parse of_yojson json : (_, [> Error.json]) result =
+  Result.map_error (of_yojson json) ~f:(fun e ->
+    `Json_parse (sprintf "%s in %s" e (Error.excerpt (Yojson.Safe.to_string json))))
+
+let decode_response ?retry_after ~status ~body () : (Yojson.Safe.t, [> Error.t]) result =
+  let failure json = Error (Error.of_api (Error.Api.of_json ?retry_after ~status json)) in
+    match Yojson.Safe.from_string body with
+    | `Assoc fields as json ->
+      (match List.Assoc.find fields ~equal:String.equal "success" with
+       | Some (`Bool true) -> Ok (Yojson.Safe.Util.member "data" json)
+       | Some _ | None -> failure json)
+    | _ | (exception Yojson.Json_error _) ->
+      (match status with
+       | 401 -> failure (`Assoc [("message", `String (Error.excerpt body))])
+       | status when status >= 400 -> Error (`Http (status, Error.excerpt body))
+       | _ -> Error (`Json_parse (Error.excerpt body)))
+
+(* ============================================================ *)
+(* HTTP *)
+(* ============================================================ *)
+
+type raw =
+  { status: int
+  ; body: string
+  ; retry_after: Time_ns.Span.t option }
+
+(* [Retry-After] in seconds. Its HTTP-date form is not used by LCX. *)
+let retry_after response =
+  let open Option.Let_syntax in
+  let%bind value = Cohttp.Header.get (Cohttp.Response.headers response) "retry-after" in
+  let%bind seconds = Int.of_string_opt (String.strip value) in
+    Option.some_if (seconds >= 0) (Time_ns.Span.of_int_sec seconds)
+
+let send (module Cfg : Cfg.S) ~headers ~meth ~path ~query ~body : raw response =
+  let base = Uri.of_string Cfg.api_url in
+  let root = String.rstrip (Uri.path base) ~drop:(Char.equal '/') in
+  let uri = Uri.add_query_params' (Uri.with_path base (root ^ path)) query in
+  let headers = Cohttp.Header.of_list (("Accept", "application/json") :: headers) in
+  let finished = Ivar.create () in
+  let exchange () =
+    let interrupt = Ivar.read finished in
+    let%bind response, response_body =
+      match body with
+      | None -> Cohttp_async.Client.call ~interrupt ~headers meth uri
+      | Some json ->
+        let headers = Cohttp.Header.add headers "Content-Type" "application/json" in
+        let body = Cohttp_async.Body.of_string (Yojson.Safe.to_string json) in
+          Cohttp_async.Client.call ~interrupt ~headers ~body meth uri
+    in
+    (* Closing the body closes its connection. A server that stalls before its
+       headers keeps the socket until it hangs up: cohttp offers no handle. *)
+    let chunks = Cohttp_async.Body.to_pipe response_body in
+      upon interrupt (fun () -> Pipe.close_read chunks);
+    let%map body = Pipe.fold chunks ~init:[] ~f:(fun read chunk -> return (chunk :: read)) in
+    let body = String.concat (List.rev body) in
+      { status= Cohttp.Code.code_of_status (Cohttp.Response.status response)
+      ; body
+      ; retry_after= retry_after response }
   in
-  let code =
-    (* [error] repeats [code] for older tooling *)
-    Option.first_some (str "code") (str "error")
-    |> Option.value ~default:(sprintf "http_%d" status)
-  in
-  let message = str "message" |> Option.value ~default:(sprintf "Request failed (%d)" status) in
-    {status; code; message}
-
-(** Decode an HTTP response into the envelope's [data], or an error.
-    The envelope decides success; a [success: false] body is an error even
-    with HTTP 200. *)
-let decode_response ~status ~body : (Yojson.Safe.t, [> Error.t]) result =
-  match Yojson.Safe.from_string body with
-  | exception _ ->
-    (match status with
-     | 401 -> Error `Unauthorized
-     | s when s >= 400 -> Error (`Http (s, body))
-     | _ -> Error (`Json_parse body))
-  | `Assoc fields as json ->
-    (match List.Assoc.find fields ~equal:String.equal "success", status with
-     | Some (`Bool true), _ -> Ok (Yojson.Safe.Util.member "data" json)
-     | _, 401 -> Error `Unauthorized
-     | _, _ -> Error (`Api (api_error_of_body ~status json)))
-  | _ ->
-    (match status with
-     | 401 -> Error `Unauthorized
-     | s when s >= 400 -> Error (`Http (s, body))
-     | _ -> Error (`Json_parse body))
-
-let parse of_yojson json =
-  match of_yojson json with
-  | Ok v -> Ok v
-  | Error e -> Error (`Json_parse (sprintf "%s in %s" e (Yojson.Safe.to_string json)))
-
-let parse_quote_response json = parse Types.quote_response_of_yojson json
-let parse_swap json = parse Types.swap_of_yojson json
-let parse_tokens_page json = parse Types.tokens_page_of_yojson json
-let parse_chains json = parse Types.chains_response_of_yojson json
-
-(* ============================================================ *)
-(* Request bodies (pure, unit-tested) *)
-(* ============================================================ *)
-
-(** How much to sell: base units ([amountIn], the standard form) or human
-    units ([amount], scaled by the token's own decimals). *)
-module Sell = struct
-  type t =
-    | Base_units of string
-    | Human of string
-  [@@deriving sexp, compare, equal]
-
-  let to_field = function
-    | Base_units s -> ("amountIn", `String s)
-    | Human s -> ("amount", `String s)
-end
-
-let opt_field key f = function
-  | None -> []
-  | Some v -> [(key, f v)]
-
-let quote_body
-  ~chain_id
-  ~token_in
-  ~token_out
-  ~(sell : Sell.t)
-  ?slippage_bps
-  ?integrator
-  ?include_unexecutable
-  ()
-  : Yojson.Safe.t
-  =
-  `Assoc
-    ([ ("chainId", `Int chain_id)
-     ; ("tokenIn", `String token_in)
-     ; ("tokenOut", `String token_out)
-     ; Sell.to_field sell ]
-     @ opt_field "slippageBps" (fun b -> `Int b) slippage_bps
-     @ opt_field "integrator" (fun s -> `String s) integrator
-     @ opt_field "includeUnexecutable" (fun b -> `Bool b) include_unexecutable)
-
-let swap_body
-  ~chain_id
-  ~token_in
-  ~token_out
-  ~sell
-  ~taker
-  ?slippage_bps
-  ?deadline_secs
-  ?integrator
-  ()
-  : Yojson.Safe.t
-  =
-  match quote_body ~chain_id ~token_in ~token_out ~sell ?slippage_bps ?integrator () with
-  | `Assoc fields ->
-    `Assoc
-      (fields
-       @ [("taker", `String taker)]
-       @ opt_field "deadlineSecs" (fun s -> `Int s) deadline_secs)
-  | other -> other
-
-(* ============================================================ *)
-(* HTTP Client *)
-(* ============================================================ *)
+    (* [rest] catches what an abandoned request raises after the deadline: the
+       caller already has its [`Timeout]. *)
+    Monitor.try_with
+      ~extract_exn:true
+      ~rest:(`Call (fun (_ : exn) -> ()))
+      (fun () -> Clock_ns.with_timeout Cfg.timeout (exchange ()))
+    >>| fun outcome ->
+    Ivar.fill_exn finished ();
+    match outcome with
+    | Ok (`Result raw) -> Ok raw
+    | Ok `Timeout -> Error (`Timeout Cfg.timeout)
+    | Error exn -> Error (`Network exn)
 
 let request
   (module Cfg : Cfg.S)
-  ~(meth : [`GET | `POST])
-  ~path
-  ?params
+  ?(headers = [])
+  ?(query = [])
   ?body
-  ()
-  : (Yojson.Safe.t, [> Error.t]) result Deferred.t
+  meth
+  path
+  of_yojson
+  : _ response
   =
   match Cfg.api_key with
-  | None -> Deferred.return (Error `Unauthorized)
+  | None -> return (Error `Missing_api_key)
   | Some api_key ->
-    let base_uri = Uri.of_string Cfg.api_url in
-    let uri = Uri.with_path base_uri (Uri.path base_uri ^ path) in
-    let uri =
-      match params with
-      | None -> uri
-      | Some p -> Uri.add_query_params' uri p
+    let headers = ("Authorization", sprintf "Bearer %s" api_key) :: headers in
+      send (module Cfg) ~headers ~meth ~path ~query ~body
+      >>| Result.bind ~f:(fun {status; body; retry_after} ->
+        decode_response ?retry_after ~status ~body ()
+        |> Result.bind ~f:(parse of_yojson))
+
+let get cfg ?query path of_yojson = request cfg ?query `GET path of_yojson
+let post cfg ?headers path body of_yojson = request cfg ?headers ~body `POST path of_yojson
+
+(* [/health] and [/ready] take no key and answer without the envelope. An
+   unready service can answer 503 with the same body, so the body decides. *)
+let get_status_page cfg path of_yojson : _ response =
+  send cfg ~headers:[] ~meth:`GET ~path ~query:[] ~body:None
+  >>| Result.bind ~f:(fun {status; body; retry_after} ->
+    let decoded =
+      match Yojson.Safe.from_string body with
+      | json -> parse of_yojson json
+      | exception Yojson.Json_error e -> Error (`Json_parse e)
     in
-    let headers =
-      Cohttp.Header.of_list
-        [ ("Authorization", sprintf "Bearer %s" api_key)
-        ; ("Accept", "application/json")
-        ; ("Content-Type", "application/json") ]
-    in
-      Monitor.try_with (fun () ->
-        let%bind response, resp_body =
-          match meth with
-          | `GET -> Cohttp_async.Client.get ~headers uri
-          | `POST ->
-            let body =
-              Option.value_map body ~default:"{}" ~f:(fun json -> Yojson.Safe.to_string json)
-              |> Cohttp_async.Body.of_string
-            in
-              Cohttp_async.Client.post ~headers ~body uri
-        in
-        let%map body_str = Cohttp_async.Body.to_string resp_body in
-          (response, body_str))
-      >>| function
-      | Error exn -> Error (`Http (0, Exn.to_string exn))
-      | Ok (response, body_str) ->
-        let status = Cohttp.Code.code_of_status (Cohttp.Response.status response) in
-          decode_response ~status ~body:body_str
+      match decoded, status with
+      | Ok page, _ -> Ok page
+      | Error e, 200 -> Error e
+      | Error _, _ ->
+        (match decode_response ?retry_after ~status ~body () with
+         | Error e -> Error e
+         | Ok _ -> Error (`Http (status, Error.excerpt body))))
+
+let opt key to_string value =
+  Option.to_list value |> List.map ~f:(fun v -> (key, to_string v))
+
+let chain_id (module Cfg : Cfg.S) = Cfg.chain_id
+let chain_param cfg = ("chainId", Int.to_string (chain_id cfg))
 
 (* ============================================================ *)
-(* API Endpoints (read-only) *)
+(* Service and account *)
 (* ============================================================ *)
 
-(** [POST /v1/quote]: best route and expected output. Nothing is executed. *)
+let health cfg = get_status_page cfg "/health" Types.health_of_yojson
+let ready cfg = get_status_page cfg "/ready" Types.readiness_of_yojson
+
+let chains cfg =
+  get cfg "/v1/chains" Types.chains_response_of_yojson
+  >>| Result.map ~f:(fun (r : Types.chains_response) -> r.chains)
+
+let venues cfg =
+  get cfg ~query:[chain_param cfg] "/v1/venues" Types.venues_response_of_yojson
+  >>| Result.map ~f:(fun (r : Types.venues_response) -> r.venues)
+
+let usage cfg = get cfg "/v1/usage" Types.usage_of_yojson
+
+let plans cfg =
+  get cfg "/v1/plans" Types.plans_response_of_yojson
+  >>| Result.map ~f:(fun (r : Types.plans_response) -> r.plans)
+
+let stats cfg = get cfg "/v1/stats" Types.stats_of_yojson
+
+(* ============================================================ *)
+(* Tokens and prices *)
+(* ============================================================ *)
+
+let max_tokens_per_page = 200
+
+let tokens cfg ?search ?offset ?limit () =
+  let query =
+    chain_param cfg
+    :: (opt "search" Fn.id search
+        @ opt "offset" Int.to_string offset
+        @ opt "limit" Int.to_string limit)
+  in
+    get cfg ~query "/v1/tokens" Types.tokens_page_of_yojson
+
+module Token_listing = struct
+  type t =
+    { tokens: Types.token list
+    ; next_offset: int option }
+end
+
+let default_max_tokens = 2_000
+
+let is_rate_limited : Error.t -> bool = function
+  | `Api api -> Error.Api.is_rate_limited api
+  | `Http _
+  | `Json_parse _
+  | `Api_error _
+  | `Missing_api_key
+  | `Unauthorized _
+  | `Timeout _
+  | `Network _ -> false
+
+let all_tokens cfg ?search ?(max_tokens = default_max_tokens) () =
+  let limiter =
+    Exchange_common.Rate_limiter.(create ~config:Configs.lcx_liberty_free ())
+  in
+  let fetch ~offset ~limit =
+    Exchange_common.Rate_limiter.with_rate_limit_retry limiter ~is_rate_limited ~f:(fun () ->
+      tokens cfg ?search ~offset ~limit ())
+  in
+  let finish ~pages ~next_offset =
+    {Token_listing.tokens= List.concat (List.rev pages); next_offset}
+  in
+  let rec walk ~pages ~count ~offset =
+    match max_tokens - count with
+    | room when room <= 0 -> return (Ok (finish ~pages ~next_offset:(Some offset)))
+    | room ->
+      let open Deferred.Result.Let_syntax in
+      let%bind page = fetch ~offset ~limit:(Int.min room max_tokens_per_page) in
+      let pages = page.tokens :: pages in
+        (match Types.next_offset page with
+         | Error e -> Deferred.return (Error (`Json_parse e))
+         | Ok None -> return (finish ~pages ~next_offset:None)
+         | Ok (Some offset) ->
+           walk ~pages ~count:(count + List.length page.tokens) ~offset)
+  in
+    walk ~pages:[] ~count:0 ~offset:0
+
+let price cfg ~token =
+  get cfg ~query:[chain_param cfg; ("token", token)] "/v1/price" Types.price_of_yojson
+
+let prices cfg ~tokens =
+  post
+    cfg
+    "/v1/prices"
+    (Body.prices ~chain_id:(chain_id cfg) ~tokens)
+    Types.price_batch_of_yojson
+
+let price_history cfg ~token ~day =
+  let query = [chain_param cfg; ("token", token); ("day", Date.to_string day)] in
+    get cfg ~query "/v1/price/history" Types.historic_price_of_yojson
+
+(* ============================================================ *)
+(* Approvals *)
+(* ============================================================ *)
+
+let allowance cfg ~token ~taker ~amount =
+  let query = [chain_param cfg; ("token", token); ("taker", taker); ("amount", amount)] in
+    get cfg ~query "/v1/allowance" Types.allowance_of_yojson
+
+let permit cfg ~token ~owner =
+  post
+    cfg
+    "/v1/permit"
+    (Body.permit ~chain_id:(chain_id cfg) ~token ~owner)
+    Types.typed_data_of_yojson
+
+(* ============================================================ *)
+(* Quotes and unsigned swaps *)
+(* ============================================================ *)
+
 let quote
   cfg
   ~token_in
   ~token_out
   ~sell
+  ?decimals
   ?slippage_bps
   ?integrator
   ?include_unexecutable
+  ?venue_filter
   ()
-  : (Types.quote, [> Error.t]) result Deferred.t
   =
-  let (module C : Cfg.S) = cfg in
   let body =
-    quote_body
-      ~chain_id:C.chain_id
+    Body.quote
+      ~chain_id:(chain_id cfg)
       ~token_in
       ~token_out
       ~sell
+      ?decimals
       ?slippage_bps
       ?integrator
       ?include_unexecutable
+      ?venue_filter
       ()
   in
-    request cfg ~meth:`POST ~path:"/v1/quote" ~body ()
-    >>| Result.bind ~f:parse_quote_response
+    post cfg "/v1/quote" body Types.quote_response_of_yojson
     >>| Result.map ~f:(fun (r : Types.quote_response) -> r.quote)
 
-(** [POST /v1/swap]: a fresh quote plus unsigned calldata for [taker].
-    Read-only on our side: the transaction is returned, not signed or sent. *)
 let swap
   cfg
   ~token_in
   ~token_out
   ~sell
   ~taker
+  ?decimals
   ?slippage_bps
   ?deadline_secs
   ?integrator
+  ?venue_filter
   ()
-  : (Types.swap, [> Error.t]) result Deferred.t
   =
-  let (module C : Cfg.S) = cfg in
   let body =
-    swap_body
-      ~chain_id:C.chain_id
+    Body.swap
+      ~chain_id:(chain_id cfg)
       ~token_in
       ~token_out
       ~sell
       ~taker
+      ?decimals
       ?slippage_bps
       ?deadline_secs
       ?integrator
+      ?venue_filter
       ()
   in
-    request cfg ~meth:`POST ~path:"/v1/swap" ~body () >>| Result.bind ~f:parse_swap
+    post cfg "/v1/swap" body Types.swap_of_yojson
 
-(** [GET /v1/tokens]: one page of tokens on the configured chain. *)
-let tokens
-  cfg
-  ?search
-  ?offset
-  ?limit
-  ()
-  : (Types.tokens_page, [> Error.t]) result Deferred.t
-  =
-  let (module C : Cfg.S) = cfg in
-  let params =
-    [("chainId", Int.to_string C.chain_id)]
-    @ opt_field "search" Fn.id search
-    @ opt_field "offset" Int.to_string offset
-    @ opt_field "limit" Int.to_string limit
-  in
-    request cfg ~meth:`GET ~path:"/v1/tokens" ~params () >>| Result.bind ~f:parse_tokens_page
+let build cfg ~quote_id ~recipient ?slippage_bps ?deadline_secs () =
+  post
+    cfg
+    "/v1/build"
+    (Body.build ~quote_id ~recipient ?slippage_bps ?deadline_secs ())
+    Types.transaction_of_yojson
 
-(** [GET /v1/chains]: served chains and index freshness. Free of quota. *)
-let chains cfg : (Types.chain list, [> Error.t]) result Deferred.t =
-  request cfg ~meth:`GET ~path:"/v1/chains" ()
-  >>| Result.bind ~f:parse_chains
-  >>| Result.map ~f:(fun (r : Types.chains_response) -> r.chains)
-
-(** Two-sided synthetic book from quotes: sell [amount] (human units) of
-    [base_token] for [quote_token], then sell that output back. *)
-let order_book cfg ~base_token ~quote_token ~amount
-  : (Types.quote * Types.quote, [> Error.t]) result Deferred.t
-  =
+let order_book cfg ~base_token ~quote_token ~amount =
   let open Deferred.Result.Let_syntax in
   let%bind sell_q =
     quote cfg ~token_in:base_token ~token_out:quote_token ~sell:(Sell.Human amount) ()
@@ -564,3 +397,281 @@ let order_book cfg ~base_token ~quote_token ~amount
       ()
   in
     (sell_q, buy_q)
+
+(* ============================================================ *)
+(* Cross-chain *)
+(* ============================================================ *)
+
+module Cross_chain = struct
+  let quote
+    cfg
+    ~to_chain_id
+    ~token_in
+    ~token_out
+    ~sell
+    ~recipient
+    ?decimals
+    ?slippage_bps
+    ?integrator
+    ()
+    =
+    let body =
+      Body.cross_chain_quote
+        ~chain_id:(chain_id cfg)
+        ~to_chain_id
+        ~token_in
+        ~token_out
+        ~sell
+        ~recipient
+        ?decimals
+        ?slippage_bps
+        ?integrator
+        ()
+    in
+      post cfg "/v1/quote" body Types.Cross_chain.quote_response_of_yojson
+
+  let build cfg ~quote_id ~recipient ?slippage_bps ?deadline_secs () =
+    post
+      cfg
+      "/v1/build"
+      (Body.build ~quote_id ~recipient ?slippage_bps ?deadline_secs ())
+      Types.Cross_chain.build_of_yojson
+
+  let transfers cfg ~wallet ?limit ?cursor () =
+    let query =
+      ("wallet", wallet) :: (opt "limit" Int.to_string limit @ opt "cursor" Fn.id cursor)
+    in
+      get cfg ~query "/v1/bridge/transfers" Types.Bridge.transfers_page_of_yojson
+
+  let transfer cfg ~id =
+    (* Encode everything, so an ID can never reach another endpoint. *)
+    let segment = Uri.pct_encode ~component:(`Custom (`Path, "", "/")) id in
+      get cfg ("/v1/bridge/transfers/" ^ segment) Types.Bridge.transfer_of_yojson
+
+  let health cfg = get cfg "/v1/bridge/health" Types.Bridge.health_of_yojson
+end
+
+(* ============================================================ *)
+(* Bundles *)
+(* ============================================================ *)
+
+module Multi = struct
+  let quote cfg ~hub ~sells ?(buys = []) ?slippage_bps ?venue_filter () =
+    let body =
+      Body.multi_quote
+        ~chain_id:(chain_id cfg)
+        ~hub
+        ~sells
+        ~buys
+        ?slippage_bps
+        ?venue_filter
+        ()
+    in
+      post cfg "/v1/multi/quote" body Types.Multi.quote_of_yojson
+
+  let build cfg ~multi_quote_id ~recipient ~pull ?taker ?deadline_secs () =
+    post
+      cfg
+      "/v1/multi/build"
+      (Body.multi_build ~multi_quote_id ~recipient ~pull ?taker ?deadline_secs ())
+      Types.Multi.build_of_yojson
+
+  let corridors cfg ~to_chain_id =
+    let query =
+      [ ("fromChainId", Int.to_string (chain_id cfg))
+      ; ("toChainId", Int.to_string to_chain_id) ]
+    in
+      get cfg ~query "/v1/multi/xcorridors" Types.Multi.corridors_of_yojson
+
+  let cross_quote cfg ~to_chain_id ~corridor ~amount ~buys ~recipient ?slippage_bps () =
+    let body =
+      Body.multi_cross_quote
+        ~from_chain_id:(chain_id cfg)
+        ~to_chain_id
+        ~corridor
+        ~amount
+        ~buys
+        ~recipient
+        ?slippage_bps
+        ()
+    in
+      post cfg "/v1/multi/xquote" body Types.Multi.cross_quote_of_yojson
+
+  let cross_build cfg ~multi_quote_id ~recipient ?source_quote_id () =
+    post
+      cfg
+      "/v1/multi/xbuild"
+      (Body.multi_cross_build ~multi_quote_id ~recipient ?source_quote_id ())
+      Types.Multi.cross_build_of_yojson
+end
+
+(* ============================================================ *)
+(* Stablecoins and real-world assets *)
+(* ============================================================ *)
+
+let idempotency_headers key =
+  opt "Idempotency-Key" Idempotency_key.to_string key
+
+module Stablecoins = struct
+  let coins cfg ?chain_id () =
+    get
+      cfg
+      ~query:(opt "chainId" Int.to_string chain_id)
+      "/v1/stablecoins/coins"
+      Types.Stablecoin.coins_of_yojson
+
+  let quote
+    cfg
+    ~token_in
+    ~token_out
+    ~sell
+    ?decimals
+    ?slippage_bps
+    ?integrator
+    ?max_par_deviation_bps
+    ?allow_off_peg
+    ()
+    =
+    let body =
+      Body.stablecoin
+        ~chain_id:(chain_id cfg)
+        ~token_in
+        ~token_out
+        ~sell
+        ?decimals
+        ?slippage_bps
+        ?integrator
+        ?max_par_deviation_bps
+        ?allow_off_peg
+        ()
+    in
+      post cfg "/v1/stablecoins/quote" body Types.Stablecoin.quote_response_of_yojson
+
+  let swap
+    cfg
+    ~token_in
+    ~token_out
+    ~sell
+    ~taker
+    ?decimals
+    ?slippage_bps
+    ?deadline_secs
+    ?integrator
+    ?max_par_deviation_bps
+    ?allow_off_peg
+    ?idempotency_key
+    ()
+    =
+    let body =
+      Body.stablecoin
+        ~chain_id:(chain_id cfg)
+        ~token_in
+        ~token_out
+        ~sell
+        ~taker
+        ?decimals
+        ?slippage_bps
+        ?deadline_secs
+        ?integrator
+        ?max_par_deviation_bps
+        ?allow_off_peg
+        ()
+    in
+      post
+        cfg
+        ~headers:(idempotency_headers idempotency_key)
+        "/v1/stablecoins/swap"
+        body
+        Types.Stablecoin.swap_response_of_yojson
+end
+
+module Rwa = struct
+  let assets cfg ?chain_id ?category () =
+    let query = opt "chainId" Int.to_string chain_id @ opt "category" Fn.id category in
+      get cfg ~query "/v1/rwa/assets" Types.Rwa.assets_of_yojson
+
+  let quote
+    cfg
+    ~token_in
+    ~token_out
+    ~sell
+    ?decimals
+    ?slippage_bps
+    ?integrator
+    ?max_ref_deviation_bps
+    ?allow_off_reference
+    ?allow_unreferenced
+    ()
+    =
+    let body =
+      Body.rwa
+        ~chain_id:(chain_id cfg)
+        ~token_in
+        ~token_out
+        ~sell
+        ?decimals
+        ?slippage_bps
+        ?integrator
+        ?max_ref_deviation_bps
+        ?allow_off_reference
+        ?allow_unreferenced
+        ()
+    in
+      post cfg "/v1/rwa/quote" body Types.Rwa.quote_response_of_yojson
+
+  let swap
+    cfg
+    ~token_in
+    ~token_out
+    ~sell
+    ~taker
+    ?decimals
+    ?slippage_bps
+    ?deadline_secs
+    ?integrator
+    ?max_ref_deviation_bps
+    ?allow_off_reference
+    ?allow_unreferenced
+    ?idempotency_key
+    ()
+    =
+    let body =
+      Body.rwa
+        ~chain_id:(chain_id cfg)
+        ~token_in
+        ~token_out
+        ~sell
+        ~taker
+        ?decimals
+        ?slippage_bps
+        ?deadline_secs
+        ?integrator
+        ?max_ref_deviation_bps
+        ?allow_off_reference
+        ?allow_unreferenced
+        ()
+    in
+      post
+        cfg
+        ~headers:(idempotency_headers idempotency_key)
+        "/v1/rwa/swap"
+        body
+        Types.Rwa.swap_response_of_yojson
+end
+
+(* ============================================================ *)
+(* Swap history *)
+(* ============================================================ *)
+
+module Swap_history = struct
+  let page cfg ~address ?chain_id ?limit ?cursor () =
+    let query =
+      ("address", address)
+      :: (opt "chainId" Int.to_string chain_id
+          @ opt "limit" Int.to_string limit
+          @ opt "cursor" Fn.id cursor)
+    in
+      get cfg ~query "/v1/swaps" Types.Swap_history.page_of_yojson
+
+  let health cfg = get cfg "/v1/swaps/health" Types.Swap_history.health_of_yojson
+end
