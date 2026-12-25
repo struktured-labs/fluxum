@@ -128,6 +128,20 @@ module Configs = struct
     ; max_backoff_sec= 30.0
     ; backoff_multiplier= 2.0 }
 
+  (** LCX Liberty free plan: 5 requests/sec, with two seconds of burst. Paid
+      plans allow more, see [GET /v1/plans]. Five requests a second with a
+      burst of ten is right for token and price pages. Quotes, builds,
+      allowance and permit calls can cost more than one request from the same
+      budget, so ten quotes in a row may be refused with RATE_LIMITED before
+      the tenth. See "A request is charged by what it cost" at
+      https://dex.lcx.com/docs/rate-limits. *)
+  let lcx_liberty_free =
+    { requests_per_second= 5.0
+    ; burst_size= 10
+    ; initial_backoff_sec= 1.0
+    ; max_backoff_sec= 30.0
+    ; backoff_multiplier= 2.0 }
+
   (** KuCoin: 30 requests/3s for management, 100 requests/10s for market *)
   let kucoin =
     { requests_per_second= 10.0

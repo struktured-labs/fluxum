@@ -5,4 +5,5 @@
  (inline_tests)
  (preprocess
   (pps ppx_jane ppx_expect))
- (flags (:standard -open Core)))
+ (flags
+  (:standard -open Core)))

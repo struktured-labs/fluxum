@@ -1,0 +1,1 @@
+{"code":"PERMIT_UNSUPPORTED","data":{"permit2":"0x000000000022D473030F116dDEE9F6B43aC78BA3","spender":"0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0"},"error":"PERMIT_UNSUPPORTED","message":"This token does not implement EIP-2612. Use Permit2, or a one-time approval.","success":false}

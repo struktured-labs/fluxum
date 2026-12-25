@@ -17,4 +17,5 @@
   ppx_jane)
  (preprocess
   (pps ppx_jane ppx_deriving_yojson))
- (flags (:standard -open Core -open Async)))
+ (flags
+  (:standard -open Core -open Async)))

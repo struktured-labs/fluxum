@@ -60,6 +60,7 @@ module Venue = struct
     | Kalshi -> Other "Kalshi"
     | Gateio -> Other "Gateio"
     | Kucoin -> Other "Kucoin"
+    | Lcx_liberty -> Other "Lcx_liberty"
 
   let to_string = function
     | Gemini -> "Gemini"
