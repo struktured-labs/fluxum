@@ -6,7 +6,11 @@ Client, `Exchange_intf.S` market-data adapter and command line for
 - **API**: `https://swap-api.lcx.com` (`LCX_API_URL` overrides it)
 - **Authentication**: `LCX_API_KEY`, sent as a bearer token. Only `/health` and
   `/ready` work without it.
-- **Rate limits**: per plan; the free one allows 5 requests a second
+- **Rate limits**: per plan; the free one allows 5 requests a second, with a
+  burst of 10. That fits token and price pages; quotes, builds, allowance and
+  permit calls can cost more than one request from the same budget, so ten
+  quotes in a row may be refused with `RATE_LIMITED` before the tenth. See
+  "A request is charged by what it cost" at https://dex.lcx.com/docs/rate-limits.
 - **Wallets**: never touched. Swap and build calls return unsigned transactions.
   `POST /v1/submit`, which broadcasts a signed one, is left out on purpose.
 
